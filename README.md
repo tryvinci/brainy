@@ -66,7 +66,10 @@ curl -s -X POST http://localhost:8080/ingest/async \
 | `POST` | `/memories/{id}/supersede` | Replace with lineage |
 | `POST` | `/events` | Batch domain events |
 | `GET` | `/jobs/status`, `/jobs/{id}` | Async job status |
+| `POST` | `/admin/keys`, `/admin/keys/{id}/rotate`, `/revoke` | DB-backed API key management (`BRAINY_ADMIN_API_KEY`) |
 | `GET` | `/metrics` | Prometheus text |
+
+SDKs & MCP: zero-dependency [Python SDK](sdk/python/README.md), [TypeScript SDK](sdk/typescript/README.md), and Go MCP server (`cmd/brainy-mcp`).
 
 Full request shapes: [docs/api.md](docs/api.md). Conversation pattern (including
 `image_urls`): [docs/conversation-ingest.md](docs/conversation-ingest.md).
@@ -81,6 +84,7 @@ Start at **[docs/README.md](docs/README.md)**.
 | I want to… | Go here |
 | --- | --- |
 | Run against my own Postgres | [docs/external-postgres-runbook.md](docs/external-postgres-runbook.md) |
+| Production operations, backups & key rotation | [docs/production-operations-runbook.md](docs/production-operations-runbook.md) |
 | Write a vertical pack | [docs/vertical/verticalization-model.md](docs/vertical/verticalization-model.md) |
 | Benchmarks vs other memory systems | [docs/benchmarks/README.md](docs/benchmarks/README.md) |
 | Run evals | [evals/README.md](evals/README.md) |

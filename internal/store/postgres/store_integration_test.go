@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"brainy/internal/auth"
 	"brainy/internal/embedding"
 	"brainy/internal/memory"
 
@@ -1280,5 +1281,29 @@ func TestFTSDisjunctiveRankingAndBatchGetMemoriesByIDs(t *testing.T) {
 	}
 	if len(batch) != 2 || batch["mem_fts_1"].Content == "" || batch["mem_fts_3"].Content == "" {
 		t.Fatalf("unexpected batch result: %+v", batch)
+	}
+
+	// Verify migration v24 api_keys CRUD lifecycle on Postgres.
+	secret, prefix, hash, err := auth.GenerateKey()
+	if err != nil || secret == "" {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	if err := store.CreateAPIKey(ctx, auth.KeyRecord{
+		KeyID:     "key_pg_1",
+		TenantID:  "acme",
+		KeyHash:   hash,
+		KeyPrefix: prefix,
+		Label:     "pg-test",
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	foundRec, ok, err := store.LookupAPIKeyByHash(ctx, hash)
+	if err != nil || !ok || foundRec.TenantID != "acme" || foundRec.RevokedAt != nil {
+		t.Fatalf("LookupAPIKeyByHash: ok=%v err=%v rec=%+v", ok, err, foundRec)
+	}
+	revoked, ok, err := store.RevokeAPIKey(ctx, "key_pg_1")
+	if err != nil || !ok || revoked.RevokedAt == nil {
+		t.Fatalf("RevokeAPIKey: ok=%v err=%v rec=%+v", ok, err, revoked)
 	}
 }

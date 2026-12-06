@@ -513,6 +513,32 @@ CREATE TABLE IF NOT EXISTS provider_runtime (
 );
 `,
 	},
+	{
+		version: 24,
+		name:    "entity_scoped_atoms_and_api_keys",
+		sql: `
+ALTER TABLE memory_atoms
+ADD COLUMN IF NOT EXISTS entity_id TEXT NOT NULL DEFAULT '';
+
+CREATE INDEX IF NOT EXISTS memory_atoms_entity_predicate_scan
+ON memory_atoms (tenant_id, subject_id, entity_id, predicate, updated_at DESC)
+WHERE retired_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS api_keys (
+    key_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    key_prefix TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+    last_used_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS api_keys_tenant_lookup
+ON api_keys (tenant_id, created_at DESC);
+`,
+	},
 }
 
 // EnsureContentFTSIndex builds the GIN index outside the migration txn.

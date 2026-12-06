@@ -29,13 +29,13 @@ func APIKeyMiddleware(ring *auth.KeyRing, require bool) func(http.Handler) http.
 				next.ServeHTTP(w, r)
 				return
 			}
-			if r.URL.Path == "/healthz" || r.URL.Path == "/runtime" {
+			if r.URL.Path == "/healthz" || r.URL.Path == "/runtime" || strings.HasPrefix(r.URL.Path, "/admin/") {
 				next.ServeHTTP(w, r)
 				return
 			}
 
 			key := apiKeyFromRequest(r)
-			tenantID, ok := ring.TenantForKey(key)
+			tenantID, ok := ring.TenantForKeyCtx(r.Context(), key)
 			if !ok {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or missing API key")
 				return

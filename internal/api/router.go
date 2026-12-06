@@ -8,17 +8,36 @@ import (
 	"strings"
 	"time"
 
+	"brainy/internal/auth"
 	"brainy/internal/memory"
 	"brainy/internal/observability"
 )
 
 type Router struct {
-	service *memory.Service
-	metrics *observability.Metrics
+	service  *memory.Service
+	metrics  *observability.Metrics
+	keyStore auth.KeyStore
+	adminKey string
 }
 
-func NewRouter(service *memory.Service, metrics *observability.Metrics) http.Handler {
+// RouterOption configures optional HTTP router capabilities (e.g. admin keys).
+type RouterOption func(*Router)
+
+// WithKeyAdmin enables DB-backed API key management under /admin/keys.
+func WithKeyAdmin(store auth.KeyStore, adminKey string) RouterOption {
+	return func(r *Router) {
+		r.keyStore = store
+		r.adminKey = strings.TrimSpace(adminKey)
+	}
+}
+
+func NewRouter(service *memory.Service, metrics *observability.Metrics, opts ...RouterOption) http.Handler {
 	router := &Router{service: service, metrics: metrics}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(router)
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", router.handleHealth)
 	mux.HandleFunc("/runtime", router.handleRuntime)
@@ -31,6 +50,8 @@ func NewRouter(service *memory.Service, metrics *observability.Metrics) http.Han
 	mux.HandleFunc("/jobs/", router.handleJobByID)
 	mux.HandleFunc("/memories/search", router.handleSearch)
 	mux.HandleFunc("/memories/", router.handleMemoryAction)
+	mux.HandleFunc("/admin/keys", router.handleAdminKeys)
+	mux.HandleFunc("/admin/keys/", router.handleAdminKeyAction)
 	return mux
 }
 

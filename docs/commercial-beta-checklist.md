@@ -17,7 +17,8 @@ Use this checklist before onboarding design partners or accepting payment.
 | HTTP boundary | Done | Default 5 MiB body cap + server timeouts |
 | Evidence plane | Done | Opt-in fail-closed via `BRAINY_EVIDENCE_STRICT=true` |
 | API versioning policy | Done | v0.x preview; breaking changes documented in releases |
-| Migration policy | Partial | Latest additive: fenced job leases (v21); document backup before upgrade |
+| Migration policy | Done | Additive migrations through v24 (`memory_atoms.entity_id`, `api_keys`); PITR runbook documented |
+| SDKs & MCP integration | Done | Zero-dep Python SDK (`sdk/python`), TypeScript SDK (`sdk/typescript`), Go MCP server (`cmd/brainy-mcp`) |
 
 ---
 
@@ -29,7 +30,7 @@ Use this checklist before onboarding design partners or accepting payment.
 | Require auth in production | Done | `BRAINY_REQUIRE_API_KEY=true` or `BRAINY_ENV=production` |
 | Tenant isolation in store | Done | `tenant_id` on all records |
 | Tenant/key mismatch rejected | Done | 403 when request `tenant_id` ≠ key tenant |
-| Key rotation runbook | Todo | Manual env update today; DB-backed keys post-beta |
+| DB-backed keys & rotation | Done | `api_keys` table (mig v24, SHA-256 hashed) + `POST /admin/keys`, `/rotate`, `/revoke` (`BRAINY_ADMIN_API_KEY`) |
 
 **Example (staging):**
 
@@ -64,7 +65,7 @@ Clients send `Authorization: Bearer sk_live_partner_a` on all routes except `/he
 | External Postgres runbook | Done | [external-postgres-runbook.md](./external-postgres-runbook.md) |
 | Staging host (Render) | In progress | [`render.yaml`](../render.yaml) — apply Blueprint on `dev` |
 | Production deploy | Todo | Clone staging Blueprint → prod services after GA criteria |
-| Backups + RPO/RTO | Todo | Postgres PITR recommended |
+| Backups + RPO/RTO | Done | Documented in [production-operations-runbook.md](./production-operations-runbook.md) (Postgres PITR + daily dump) |
 | Status page | Todo | Before GA |
 | On-call | Todo | Before GA |
 
