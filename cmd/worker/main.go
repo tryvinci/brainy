@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -105,32 +106,40 @@ func runLoop(processor *jobs.Processor, interval time.Duration, concurrency int,
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		processed, err := processor.ProcessAvailable(ctx, concurrency)
-		if err != nil {
-			// Job already failed/requeued inside ProcessNext. Keep the loop
-			// alive so a single provider flake cannot stall the queue.
-			logger.Error("processing failed", "error", err, "processed", processed)
-			select {
-			case <-ctx.Done():
-				logger.Info("brainy worker shutting down")
-				return
-			case <-ticker.C:
+	// Run persistent worker goroutines so idle slots never collapse concurrency
+	// to 1 while another subject drains a long FIFO queue.
+	var wg sync.WaitGroup
+	wg.Add(concurrency)
+	for slot := 0; slot < concurrency; slot++ {
+		go func(slotID int) {
+			defer wg.Done()
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				if ctx.Err() != nil {
+					return
+				}
+				processed, err := processor.ProcessNext(ctx)
+				if err != nil {
+					logger.Error("processing failed", "slot", slotID, "error", err, "processed", processed)
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+					}
+					continue
+				}
+				if processed {
+					continue
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
 			}
-			continue
-		}
-		if processed > 0 {
-			continue
-		}
-
-		select {
-		case <-ctx.Done():
-			logger.Info("brainy worker shutting down")
-			return
-		case <-ticker.C:
-		}
+		}(slot)
 	}
+	wg.Wait()
+	logger.Info("brainy worker shutting down")
 }
