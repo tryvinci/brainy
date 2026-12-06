@@ -22,7 +22,7 @@ Industry format: one percent per public suite. **Not same-pin.**
 
 | | LoCoMo | LongMemEval | BEAM 1M | BEAM 10M |
 | --- | ---: | ---: | ---: | ---: |
-| **Brainy** | **11.4%** full `/recall` (n=1540) · **70.0%** 1×30 | **20%** LME-20 `/recall` (4/20) · **4%** (n=100 hist.) | not run (40% on 100K/20q this cycle) | not run |
+| **Brainy** | **87.4%** product `/recall` · **91.3%** search + answerer (n=1540, Mem0's judge, `gpt-5.1`, 2026-12-06) | **20%** LME-20 `/recall` (4/20, old stack; not re-run) | not run | not run |
 | **Mem0 Platform** | **92.5%** | **94.4%** | **64.1** | **48.6** |
 | **Zep** | **75.14%** | 71.2% | — | — |
 | **SuperMemory** | 77.1% | 95% Recall@15 | — | — |
@@ -35,36 +35,55 @@ Sources, n, metric type, and the Zep LoCoMo dispute:
 
 ## Same-pin comparison
 
-Pin date for Brainy: **fresh remasure, 2026-08-15** (`1b5ab3e` product SHA).
-Mem0 LoCoMo / OpMem / marketing freeze: **this cycle**. Full LoCoMo n=1540
-landed at **11.4%** product `/recall`. LME-20 landed at **4/20**. BEAM 100K
-landed at **8/20**. LME-500 and BEAM 1M/10M not run.
+Pin date: **2026-12-06**, Brainy `8629b85`. Both systems ingested fresh and
+scored by one runner on every scored LoCoMo question (n=1540), with Mem0's
+published answer prompt and judge, `gpt-5.1` as answerer and judge, top-k 200.
+Full report: [locomo-same-protocol-20261206.md](./artifacts/locomo-same-protocol-20261206.md).
 
-| Suite | Brainy | Mem0 Platform | Graphiti OSS / Zep Platform | Stand |
-| --- | ---: | ---: | ---: | --- |
-| LoCoMo 1×30 overall | **21/30 (70.0%)** | **11/30 (36.7%)** | **no same-pin** | Lead this freeze; **not** SOTA |
-| Multi-hop | **10/10** | **6/10** | no same-pin | Lead this freeze |
-| Open-domain | **0/4** | **3/4** | no same-pin | **Trail** |
-| Temporal | **11/16** | **2/16** | no same-pin | Lead this freeze |
-| OpMem | **13/13** | **10/13** | no pin | Lead ops |
-| Marketing vertical | **17/17** | **4/17** empirical | no pin | Lead governed vertical |
-| LongMemEval-20 | **4/20 (20.0%)** product `/recall` | no fair pin on this harness | no pin | Lift vs 0/20 integrity; **not** vs published 94.4% |
-| BEAM 100K | **8/20 (40.0%)** search+harness | published elsewhere; not our pin | no pin | Non-reg vs hist. 8/20; 1M/10M not run |
+A row is a lead or a trail only when the paired test (exact McNemar on the
+questions one system got right and the other did not) gives p<0.05.
 
-Search p50 on the LoCoMo 1×30 pin: Brainy **175 ms** local vs Mem0 Platform
-**492 ms**. That is a harness observation, **not** a production SLO.
+| Suite | Brainy | Mem0 Platform | only Brainy / only Mem0 | p | Stand |
+| --- | ---: | ---: | ---: | ---: | --- |
+| LoCoMo, search + shared answerer, Mem0's judge | **1406/1540 (91.3%)** | **1393/1540 (90.5%)** | 60 / 47 | 0.246 | **Tie** |
+| — single-hop | 790/841 | 785/841 | 29 / 24 | 0.583 | Tie |
+| — multi-hop | 258/282 | 261/282 | 9 / 12 | 0.664 | Tie |
+| — temporal | 289/321 | 287/321 | 10 / 8 | 0.815 | Tie |
+| — open-domain | 69/96 | 60/96 | 12 / 3 | 0.035 | Leans Brainy; **not claimed** (one of four uncorrected tests) |
+| LoCoMo, same answers, strict judge | **1214/1540 (78.8%)** | **1211/1540 (78.6%)** | 114 / 111 | 0.894 | **Tie** |
+| — multi-hop, strict | 161/282 | 165/282 | 25 / 29 | 0.683 | Tie; lowest cell for both |
+| — temporal, strict | 255/321 | 257/321 | 23 / 25 | 0.885 | Tie |
+| — open-domain, strict | 62/96 | 53/96 | 14 / 5 | 0.064 | Tie |
+| LoCoMo, product `/recall`, Mem0's judge | **1346/1540 (87.4%)** | 1393/1540 (90.5%) | 55 / 102 | <0.001 | **Trail** (−3.0 pp) |
+| LoCoMo, product `/recall`, strict judge | **1145/1540 (74.4%)** | 1211/1540 (78.6%) | 119 / 185 | <0.001 | **Trail** (−4.3 pp) |
+| OpMem | **13/13** | **9/13** (this cycle) | — | — | Lead on our own suite |
+| Marketing vertical | **17/17** | not re-run (4/17 on 2026-08-15) | — | — | No current pin |
+| LongMemEval-20 | not re-run (4/20 at `1b5ab3e`) | no pin | — | — | Not measured |
+| BEAM 100K | not re-run (8/20 at `1b5ab3e`) | no pin | — | — | Not measured |
 
-Mem0 OSS was **not** re-measured. Do not treat Platform 11/30 as an
-OSS-reproducible number.
+What limits this table:
 
-The 2026-08-15 Mem0 1×30 freeze used v2 search, v1 add, chunk 8, no session
-timestamps, and top_k 30. That is **not** their published LoCoMo protocol
-(v3 search/add, chunk 1, unix `timestamp`, top_k 200). Do **not** write a
-new lead/trail sentence from 21/30 vs 11/30 until the fair stratified 180
-lands. Audit: [mem0-harness-audit-2026-08-22.md](../research/competitive/mem0-harness-audit-2026-08-22.md).
+- **Brainy was scored twice.** The first full run (commit `71eeaa3`) exposed a
+  date-annotation bug; it was fixed in `8629b85` and the store was re-ingested.
+  The second run is not blind. Mem0 was run once.
+- **Run-to-run noise is about 4% of questions** (50 of 1,219 questions flipped
+  between Brainy's two runs in the categories the fix does not touch). The 13
+  question gap to Mem0 is inside that.
+- **`gpt-5.1`, not `gpt-5`.** Mem0 publishes 92.5% with `gpt-5`. This runner
+  measures Mem0 at 90.5%.
+- **`/recall` is not like-for-like.** It answers with `gpt-5.4-mini` over 60
+  memories; the Mem0 row is `gpt-5.1` over 200. It is listed because it is the
+  product path and it trails.
+- **Latency was not measured cleanly** for either system.
+- Mem0 OSS was **not** run. **Mem0 OSS ≠ Mem0 Platform.**
 
-Do not paste the published-% table into this same-pin n/N table. Those
-percents (and the Zep 58–84 dispute) are catalogued in
+The earlier 1×30 same-pin (Brainy 21/30 vs Mem0 11/30, 2026-08-15) did not use
+Mem0's published protocol (v2 search, v1 add, chunk 8, no session timestamps,
+top-k 30) and is retired as a comparison. Audit:
+[mem0-harness-audit-2026-08-22.md](../research/competitive/mem0-harness-audit-2026-08-22.md).
+
+Do not paste the published-% table into this same-pin table. Those percents
+(and the Zep 58–84 dispute) are catalogued in
 [published-claims.md](./published-claims.md).
 
 ## Public suites
@@ -117,7 +136,22 @@ python3 evals/run_marketing_mvp_benchmark.py --base-url "$BRAINY_BASE_URL"
 # python3 evals/run_competitor_benchmark.py --brainy-url "$BRAINY_BASE_URL"
 ```
 
-Public suites (LoCoMo 1×30 Brainy, then Mem0 Platform; LME / BEAM optional):
+Same-protocol LoCoMo (both systems, Mem0's prompts, paired test). Needs
+`OPENAI_API_KEY`, and `MEM0_API_KEY` for the Mem0 half:
+
+```bash
+cd evals
+python3 -m public.locomo.brainy_ingest --base-url "$BRAINY_BASE_URL" --tenant-prefix my-run
+python3 -m public.locomo.mem0_ingest --namespace my-run
+python3 -m public.locomo.run_protocol --system brainy --tenant-prefix my-run --stratified 0 \
+  --answerer-model gpt-5.1 --judge-model gpt-5.1 --run-id my-brainy
+python3 -m public.locomo.run_protocol --system mem0 --mem0-namespace my-run --stratified 0 \
+  --answerer-model gpt-5.1 --judge-model gpt-5.1 --run-id my-mem0
+python3 -m public.locomo.compare_runs ../docs/benchmarks/runs/my-brainy.jsonl \
+  ../docs/benchmarks/runs/my-mem0.jsonl --label-a brainy --label-b mem0
+```
+
+Older public-suite smokes (LoCoMo 1×30 Brainy, then Mem0 Platform; LME / BEAM optional):
 
 ```bash
 cd evals
@@ -131,10 +165,14 @@ More harness detail: [evals/README.md](../../evals/README.md) ·
 [evals/public/README.md](../../evals/public/README.md).
 Ladder: [research/public-bench-ladder.md](../research/public-bench-ladder.md).
 
-## Current Brainy artifacts (fresh remasure 2026-08-15)
+## Current Brainy artifacts
+
+The first row is the current pin. Rows below it are historical (2026-08-15
+remasure and the diagnostic series that followed) and are kept for the record.
 
 | Suite | Report |
 | --- | --- |
+| **LoCoMo full n=1540, same protocol as Mem0 Platform (2026-12-06)** | Brainy `8629b85` search lane **1406/1540**, product `/recall` **1346/1540**; Mem0 Platform **1393/1540**; strict judge 1214 / 1145 / 1211. Tie on the search lane, trail on `/recall`. [pin](./artifacts/locomo-same-protocol-20261206.md) · [summaries and paired tests](./artifacts/locomo-same-protocol-20261206/). **Not** SOTA, **not** a lead. |
 | LoCoMo 1×30 | [locomo-fresh-1x30-20260815.md](./artifacts/locomo-fresh-1x30-20260815.md) |
 | LoCoMo full n=1540 | [locomo-fresh-full-20260815.md](./artifacts/locomo-fresh-full-20260815.md) · [why 11.4%](./artifacts/locomo-full-recall-dip-why-20260817.md) |
 | LongMemEval-20 | [lme20-fresh-20260815.md](./artifacts/lme20-fresh-20260815.md) |

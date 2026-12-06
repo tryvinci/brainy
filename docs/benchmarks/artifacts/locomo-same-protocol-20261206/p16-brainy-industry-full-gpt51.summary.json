@@ -1,0 +1,83 @@
+{
+  "metadata": {
+    "run_id": "p16-brainy-industry-full-gpt51",
+    "protocol": "mem0-published-locomo",
+    "system": "brainy",
+    "lane": "industry-search",
+    "answerer_model": "gpt-5.1@https://api.openai.com/v1",
+    "judge_model": "gpt-5.1@https://api.openai.com/v1",
+    "reasoning_effort": "",
+    "top_k": 200,
+    "n": 1540,
+    "expected_n": 1540,
+    "errors": 0,
+    "sample": "all scored questions, categories 1-4",
+    "dataset_url": "https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json",
+    "dataset_sha256": "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4",
+    "commit": "71eeaa323003732693d4d8e6e3fe6a85766177c1",
+    "tenant_prefix": "s0-p16",
+    "mem0_namespace": "",
+    "search_mode": "hybrid",
+    "timestamp": "2026-12-06T17:38:08Z"
+  },
+  "judge_mem0_published": {
+    "correct": 1392,
+    "total": 1540,
+    "by_group": {
+      "multi-hop": {
+        "correct": 259,
+        "total": 282,
+        "accuracy": 0.9184
+      },
+      "open-domain": {
+        "correct": 65,
+        "total": 96,
+        "accuracy": 0.6771
+      },
+      "single-hop": {
+        "correct": 789,
+        "total": 841,
+        "accuracy": 0.9382
+      },
+      "temporal": {
+        "correct": 279,
+        "total": 321,
+        "accuracy": 0.8692
+      }
+    },
+    "accuracy": 0.9039
+  },
+  "judge_strict": {
+    "correct": 1182,
+    "total": 1540,
+    "by_group": {
+      "multi-hop": {
+        "correct": 160,
+        "total": 282,
+        "accuracy": 0.5674
+      },
+      "open-domain": {
+        "correct": 54,
+        "total": 96,
+        "accuracy": 0.5625
+      },
+      "single-hop": {
+        "correct": 742,
+        "total": 841,
+        "accuracy": 0.8823
+      },
+      "temporal": {
+        "correct": 226,
+        "total": 321,
+        "accuracy": 0.704
+      }
+    },
+    "accuracy": 0.7675
+  },
+  "latency": {
+    "p50": 418.7,
+    "p95": 727.5,
+    "mean_context_chars": 23238,
+    "mean_results": 200
+  }
+}

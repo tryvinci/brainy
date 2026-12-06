@@ -6,15 +6,15 @@ what they claim, on which metric, with a source. It is **not** a same-pin bake-o
 Lead/trail vs Mem0 Platform uses [same-pin](./README.md#same-pin-comparison) only.
 Do not write SOTA / beats-Mem0 from this table.
 
-**As-of:** 2026-08-17. Re-check primary URLs before quoting in a new cycle.
+**As-of:** 2026-12-06 for Brainy rows; vendor rows were last checked 2026-08-17. Re-check primary URLs before quoting in a new cycle.
 
-**Path labels (binding):** vendor LoCoMo percents are **ingest → search → LLM answer → LLM judge**, usually **n=1540**, often **top-k 200**. Brainy’s **11.4%** is product `POST /recall` (abstain/enumerate allowed). Brainy’s **49.8%** is July search+harness on an older stack — not current. **70%** is n=30, not full LoCoMo. Why: [locomo-full-recall-dip-why-20260817.md](./artifacts/locomo-full-recall-dip-why-20260817.md).
+**Path labels (binding):** vendor LoCoMo percents are **ingest → search → LLM answer → LLM judge**, usually **n=1540**, often **top-k 200**. Brainy’s current **91.3%** is that same path (search top-k 200 → `gpt-5.1` answer with Mem0’s prompt → Mem0’s judge on `gpt-5.1`); Brainy’s **87.4%** is product `POST /recall` (its own reader, `gpt-5.4-mini`, 60 memories) under the same judge. Under this repo’s strict judge the same answers score **78.8%** and **74.4%**. Mem0’s 92.5% used `gpt-5`, so even the 91.3% cell is not their exact configuration. Historical: **11.4%** full `/recall` (2026-08-15, older path), **49.8%** (July search+harness), **70%** (n=30). Pin: [locomo-same-protocol-20261206.md](./artifacts/locomo-same-protocol-20261206.md).
 
 ## Headline percents
 
 | System | LoCoMo | LongMemEval | BEAM 1M | BEAM 10M |
 | --- | ---: | ---: | ---: | ---: |
-| **Brainy** (our last pin on that suite) | **11.4%** full `/recall` (175/1540, 2026-08-15) · **70.0%** current 1×30 · *hist. 49.8% search+harness 2026-07-31* | **20%** LME-20 `/recall` (4/20, 2026-08-16) · **4%** (4/100, 2026-08-01) | not run (40% on 100K/20q this cycle) | not run |
+| **Brainy** (our last pin on that suite) | **87.4%** product `/recall` (1346/1540) · **91.3%** search + answerer (1406/1540), Mem0’s judge, `gpt-5.1`, 2026-12-06 · *hist. 11.4% full `/recall` 2026-08-15* | **20%** LME-20 `/recall` (4/20, 2026-08-16, old stack; not re-run) · **4%** (4/100, 2026-08-01) | not run (hist. 40% on 100K/20q) | not run |
 | **Mem0 Platform** | **92.5%** (1425/1540, top-k 200) | **94.4%** (472/500, top-k 200) | **64.1** mean (70.1% pass) | **48.6** mean (50.5% pass) |
 | **Mem0 OSS** | no current published full LoCoMo % | **91.0%** (GPT-5 extract; other extractors 88.6–89.8) | — | — |
 | **Zep** | **75.14%** ±0.17 | **71.2%** (in SuperMemory’s GPT-4o table, not a Zep paper) | — | — |
@@ -46,9 +46,13 @@ Do not write SOTA / beats-Mem0 from this table.
 | Hindsight | LoCoMo | 92.0 | LLM-judge, single-query, v0.4.19 | AMB manifesto | [AMB](https://hindsight.vectorize.io/blog/2026/03/23/agent-memory-benchmark) |
 | Hindsight | LongMemEval | 94.6 | same | same | same |
 | Hindsight | BEAM 1M / 10M | 73.9 / 64.1 | published BEAM tiers | [BEAM compare](https://hindsight.vectorize.io/guides/2026/04/21/comparison-agent-memory-benchmark-hindsight-vs-alternatives) |
-| Brainy | LoCoMo full | 11.4 | LLM-judge, cats 1–4, product `/recall` | 1 seed × 1540; current stack | [fresh full](./artifacts/locomo-fresh-full-20260815.md) · [why](./artifacts/locomo-full-recall-dip-why-20260817.md) |
+| Brainy | LoCoMo full | 91.3 | Mem0’s published judge, cats 1–4, search top-k 200 + `gpt-5.1` answerer | 1 seed × 1540; `8629b85`, 2026-12-06 | [same-protocol pin](./artifacts/locomo-same-protocol-20261206.md) |
+| Brainy | LoCoMo full | 87.4 | Mem0’s published judge, cats 1–4, product `/recall` (`gpt-5.4-mini` reader, 60 memories) | 1 seed × 1540; `8629b85` | same |
+| Brainy | LoCoMo full | 78.8 / 74.4 | this repo’s strict judge on the same answers (search lane / `/recall`) | 1 seed × 1540; `8629b85` | same |
+| Mem0 Platform (our runner) | LoCoMo full | 90.5 | Mem0’s published judge, `gpt-5.1` answerer and judge, top-k 200 | 1 seed × 1540; fresh ingest 2026-12-06 | same |
+| Brainy | LoCoMo full (historical) | 11.4 | LLM-judge, cats 1–4, product `/recall` | 1 seed × 1540; `1b5ab3e`, 2026-08-15 | [fresh full](./artifacts/locomo-fresh-full-20260815.md) · [why](./artifacts/locomo-full-recall-dip-why-20260817.md) |
 | Brainy | LoCoMo full (historical) | 49.8 mean | LLM-judge, cats 1–4, search+harness | 3 seeds × 1540; old stack 2026-07-31 | [summary](./artifacts/locomo-full-publish-summary.json) |
-| Brainy | LoCoMo 1×30 | 70.0 | LLM-judge | 30 Q, remasure 2026-08-15 | [fresh](./artifacts/locomo-fresh-1x30-20260815.md) |
+| Brainy | LoCoMo 1×30 (historical) | 70.0 | LLM-judge | 30 Q, remasure 2026-08-15 | [fresh](./artifacts/locomo-fresh-1x30-20260815.md) |
 | Brainy | LongMemEval-S | 4.0 | LLM-judge | 100 Q, 2026-08-01 | [lme-s-100](./artifacts/lme-s-100.md) |
 | Brainy | LongMemEval-20 | 20.0 | `/recall` product path | 20 Q, same seed/SHA as 0/20 integrity | [fresh](./artifacts/lme20-fresh-20260815.md) |
 | Brainy | LongMemEval-20 (historical) | 0.0 | `/recall` integrity | 20 Q, 2026-08-12 | [integrity](./artifacts/lme20-product-recall-pr1-20260812-pin.md) |
@@ -63,17 +67,21 @@ Do not mix these with Brainy 1×30 category n/N.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Mem0 Platform (avg top-10…200) | 92.5 | 91.2 | 91.3 | **72.7** | 92.0 |
 | Zep (corrected) | 75.14 | 79.79 | 74.11 | 66.04 | 67.71 |
-| Brainy full `/recall` (2026-08-15) | 11.4 | 10.5 | **7.4** | 5.2 | 19.0 |
+| Brainy search + answerer (2026-12-06, Mem0’s judge) | 91.3 | 93.9 | 91.5 | **71.9** | 90.0 |
+| Brainy product `/recall` (2026-12-06, Mem0’s judge) | 87.4 | 91.2 | 87.9 | **59.4** | 85.4 |
+| Mem0 Platform on our runner (2026-12-06, `gpt-5.1`) | 90.5 | 93.3 | 92.5 | **62.5** | 89.4 |
+| Brainy full `/recall` (2026-08-15, historical) | 11.4 | 10.5 | **7.4** | 5.2 | 19.0 |
 | Brainy full seed-0 (2026-07-31, search+harness) | 49.4 | 56.7 | **25.2** | 38.5 | 54.8 |
 
-Mem0’s own weak axis on the published full suite is **open-domain** (72.7). Ours on this `/recall` full pin is **open-domain (5.2%)** and **multi-hop (7.4%)**; the 2026-07-31 search+harness full pin’s weak axis was multi-hop (25.2%). Current 1×30 is a different n (MH 10/10, OD 0/4).
+Open-domain is the weak axis for every row: Mem0 published 72.7, Mem0 on our runner 62.5, Brainy 71.9 (search + answerer) and 59.4 (`/recall`). The first row is Mem0’s published average over top-10…200 with `gpt-5`; the 2026-12-06 rows are top-k 200 with `gpt-5.1`, so only those three rows are comparable with each other.
 
 ## How to read this vs same-pin
 
-- **92.5 vs 11.4** is the industry-format LoCoMo compare on **this** stack (full n=1540) but **not the same answer path / top-k** (product `/recall` vs their LLM-over-search at top-k 200). **92.5 vs 49.8** is the old search+harness pin (still far behind).
-- **92.5 vs 70.0** is **not** that compare (n=1540 vs n=30).
+- **92.5 vs 91.3** is the industry-format LoCoMo compare (full n=1540, top-k 200, Mem0’s prompt and judge), but **not the same model**: Mem0 used `gpt-5`, we used `gpt-5.1`. The fair pair is **90.5 vs 91.3**, both on our runner, and the paired test calls it a **tie** (p=0.25).
+- **92.5 vs 87.4** compares their LLM-over-search with our product `/recall` (smaller reader, 60 memories). On our runner that is 90.5 vs 87.4, and `/recall` **trails** (p<0.001).
+- **11.4, 49.8 and 70.0** are historical Brainy pins on older paths or n=30. Do not mix them with the rows above.
 - **94.4 vs 4** is the industry-format LongMemEval compare (500 Q vs our 100-Q pin). **94.4 vs 4/20** is still not same-pin: n=20, our harness, not their top-k 200.
 - **95% Recall@15** is not an LLM-judge percent. Do not rank SuperMemory 95 against Mem0 94.4 as if the same metric.
 - **64.1** on BEAM is Mem0’s mean score; their harness also prints **70.1% pass**. Hindsight’s 73.9 / 64.1 are a different published BEAM run.
 
-Same-pin Mem0 Platform LoCoMo 1×30 this cycle is **36.7% (11/30)** vs Brainy **70.0% (21/30)**.
+Same-pin on 2026-12-06 (n=1540, one runner, Mem0’s prompts, `gpt-5.1`): Brainy **1406/1540** and Mem0 Platform **1393/1540** on the search lane, a tie; Brainy `/recall` **1346/1540**, a trail. The 2026-08-15 1×30 pair (21/30 vs 11/30) did not use Mem0’s published protocol and is retired.

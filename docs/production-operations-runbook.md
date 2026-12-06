@@ -6,7 +6,7 @@ Operational guide for running Brainy in staging and production (single Postgres 
 
 ### Core Postgres & pgvector
 - `BRAINY_DATABASE_URL`: Postgres 17+ connection URL (`pg_trgm` required; `pgvector` ≥ 0.8 recommended).
-- Migrations (`v1..v24`) auto-apply on API startup.
+- Migrations (`v1..v25`) auto-apply on API startup.
 - For subjects with `≤ 5,000` vectors, `SearchByEmbedding` runs an exact scoped scan over `(tenant_id, subject_id)` for 100% recall with zero global-HNSW post-filtering loss. For larger subjects, it raises `hnsw.ef_search` and enables `hnsw.iterative_scan = relaxed_order` on pgvector 0.8+.
 - Enable GIN FTS index creation on dedicated instances with `BRAINY_ENSURE_FTS_INDEX=1`.
 
@@ -17,6 +17,22 @@ Operational guide for running Brainy in staging and production (single Postgres 
 - **Cross-encoder reranker (optional):** set `BRAINY_RERANK_BASE_URL`, `BRAINY_RERANK_API_KEY`, `BRAINY_RERANK_MODEL` (supports Cohere, Jina, TEI, and vLLM `/rerank` endpoints).
 - **Session-window expansion (optional):** set `BRAINY_EXPAND_SESSION_WINDOW=true` or pass `expand_session_window: true` on `POST /recall`.
 - **Recall synthesis:** callers can pass `"synthesis": "auto" | "structured" | "llm"` on `POST /recall`. Set `BRAINY_LEFTOVER_COVERING=false` for pure representation + hybrid-retrieval + LLM-synthesis A/B ablations.
+
+### Conversational memory (turn episodes, hybrid search, reader recall)
+
+Async ingest of a conversation stores every message verbatim as a turn episode next to the extracted facts. Two server settings make that the default read path for general (non-pack, unscoped) requests:
+
+- `BRAINY_SEARCH_MODE=hybrid`: `/memories/search` fuses dense and BM25 ranks. Callers can also pass `mode=hybrid` or `mode=legacy` per request. Pack verticals and scoped requests keep the pack scorer either way.
+- `BRAINY_RECALL_MODE=reader`: `POST /recall` answers with one model call over the retrieved, dated context and returns the supporting memory ids. Callers can pass `"synthesis": "reader"` per request. `mode=context` returns the context without a model call. `as_of` and `enumerate` requests keep the structured path.
+- `BRAINY_READER_MODEL` (plus `BRAINY_READER_BASE_URL`, `BRAINY_READER_API_KEY`, `BRAINY_READER_REASONING_EFFORT`) picks the model that writes answers. It falls back to the provider model.
+
+What this costs, so capacity planning is not a surprise:
+
+- **One model call per reader `/recall`.** On the 2026-12-06 LoCoMo run the reader saw about 9,500 characters of context per question at the default 60 memories.
+- **About twice the stored rows and embeddings per conversation** (5,842 turn episodes and 4,381 facts for 5,882 input turns on that run).
+- **Latency is the model call.** No clean production latency number exists yet; measure on your own deployment before you quote one.
+
+`render.yaml` sets both modes for the staging Blueprint. A deployment without a chat model configured should leave `BRAINY_RECALL_MODE` unset.
 
 ## 2. API Key Management & Rotation
 
@@ -80,21 +96,31 @@ Example MCP client config:
 
 Official zero-dependency SDKs live in [sdk/python](../sdk/python/README.md) and [sdk/typescript](../sdk/typescript/README.md).
 
-## 5. S6 Qualification Freeze Recipe
+## 5. Qualification recipe (before any benchmark claim changes)
 
-Before updating benchmark claims, run a fresh-ingest dual-lane qualification against a live Postgres+pgvector instance (never skip-ingest on an old tenant):
+Run a fresh ingest against a live Postgres + pgvector instance. Never score an old tenant.
 
 ```bash
-# 1. Regression gates (must stay 13/13 and 17/17)
+# 1. Regression gates, on a clean database (must stay 13/13 and 17/17).
+#    Start the API from the repository root so ./packs loads.
 python3 evals/run_opmem.py --systems brainy,verbatim --base-url "$BRAINY_BASE_URL"
 python3 evals/run_vertical_eval.py --base-url "$BRAINY_BASE_URL"
+python3 evals/run_marketing_mvp_benchmark.py --base-url "$BRAINY_BASE_URL"
 
-# 2. Stratified S0 dual-lane baseline (fresh tenant, fail-closed)
+# 2. Same-protocol LoCoMo, both systems, one runner (needs OPENAI_API_KEY and MEM0_API_KEY).
 cd evals
-python3 -m public.locomo.run_s0 --base-url "$BRAINY_BASE_URL" --stratified 180 --seed 1 --fail-closed
+python3 -m public.locomo.brainy_ingest --base-url "$BRAINY_BASE_URL" --tenant-prefix my-run
+python3 -m public.locomo.mem0_ingest --namespace my-run
+python3 -m public.locomo.run_protocol --system brainy --tenant-prefix my-run --stratified 180 \
+  --answerer-model gpt-5.1 --judge-model gpt-5.1 --run-id my-brainy
+python3 -m public.locomo.run_protocol --system mem0 --mem0-namespace my-run --stratified 180 \
+  --answerer-model gpt-5.1 --judge-model gpt-5.1 --run-id my-mem0
+python3 -m public.locomo.run_protocol --system brainy --lane product-recall --tenant-prefix my-run \
+  --stratified 180 --run-id my-brainy-recall
 
-# 3. Full LoCoMo n=1540 freeze + LongMemEval-S + BEAM (S6)
-python3 -m public.locomo.run_smoke --base-url "$BRAINY_BASE_URL" --conversations 10 --eval-lane industry-search --fail-closed
-python3 -m public.locomo.run_smoke --base-url "$BRAINY_BASE_URL" --conversations 10 --eval-lane product-recall --fail-closed
-python3 -m public.longmemeval.run --base-url "$BRAINY_BASE_URL" --limit 20 --product-recall --publish
+# 3. Paired test. A lead needs p<0.05 here, not a higher headline percent.
+python3 -m public.locomo.compare_runs ../docs/benchmarks/runs/my-brainy.jsonl \
+  ../docs/benchmarks/runs/my-mem0.jsonl --label-a brainy --label-b mem0
 ```
+
+Iterate on `--stratified 180`. Use `--stratified 0` (all 1,540 questions) only for a freeze, with three seeds per system on a frozen commit. Then write the closeout in [research/competitive/cycle-closeout.md](./research/competitive/cycle-closeout.md).

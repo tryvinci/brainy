@@ -1,0 +1,95 @@
+{
+  "overall": {
+    "n": 1540,
+    "a_correct": 1406,
+    "b_correct": 1393,
+    "a_accuracy": 0.913,
+    "b_accuracy": 0.9045,
+    "diff_pp": 0.84,
+    "diff_ci95_pp": [
+      -0.45,
+      2.21
+    ],
+    "both_correct": 1346,
+    "only_a": 60,
+    "only_b": 47,
+    "neither": 87,
+    "mcnemar_p": 0.2459
+  },
+  "by_group": {
+    "multi-hop": {
+      "n": 282,
+      "a_correct": 258,
+      "b_correct": 261,
+      "a_accuracy": 0.9149,
+      "b_accuracy": 0.9255,
+      "diff_pp": -1.06,
+      "diff_ci95_pp": [
+        -4.26,
+        2.13
+      ],
+      "both_correct": 249,
+      "only_a": 9,
+      "only_b": 12,
+      "neither": 12,
+      "mcnemar_p": 0.6636
+    },
+    "open-domain": {
+      "n": 96,
+      "a_correct": 69,
+      "b_correct": 60,
+      "a_accuracy": 0.7188,
+      "b_accuracy": 0.625,
+      "diff_pp": 9.38,
+      "diff_ci95_pp": [
+        2.08,
+        17.71
+      ],
+      "both_correct": 57,
+      "only_a": 12,
+      "only_b": 3,
+      "neither": 24,
+      "mcnemar_p": 0.0352
+    },
+    "single-hop": {
+      "n": 841,
+      "a_correct": 790,
+      "b_correct": 785,
+      "a_accuracy": 0.9394,
+      "b_accuracy": 0.9334,
+      "diff_pp": 0.59,
+      "diff_ci95_pp": [
+        -1.07,
+        2.26
+      ],
+      "both_correct": 761,
+      "only_a": 29,
+      "only_b": 24,
+      "neither": 27,
+      "mcnemar_p": 0.5831
+    },
+    "temporal": {
+      "n": 321,
+      "a_correct": 289,
+      "b_correct": 287,
+      "a_accuracy": 0.9003,
+      "b_accuracy": 0.8941,
+      "diff_pp": 0.62,
+      "diff_ci95_pp": [
+        -1.87,
+        3.12
+      ],
+      "both_correct": 279,
+      "only_a": 10,
+      "only_b": 8,
+      "neither": 24,
+      "mcnemar_p": 0.8145
+    }
+  },
+  "judge": "judge_mem0_published",
+  "sample": "n=1540 shared questions",
+  "labels": {
+    "a": "brainy",
+    "b": "mem0"
+  }
+}

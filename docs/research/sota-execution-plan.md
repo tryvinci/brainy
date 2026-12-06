@@ -4,6 +4,8 @@
 **Does not claim:** SOTA today, a LoCoMo/LME target score, or that any published vendor number is a same-pin.  
 **PoR:** [sota-representation-path.md](./sota-representation-path.md) · [70–80% path](./locomo-full-70-80-path.md) · [dual-path freeze](./locomo-dual-path-freeze.md)
 
+**Update 2026-12-06:** the "Current state" table below is historical. Full n=1540 was measured on `8629b85` against Mem0 Platform on one runner: search lane 1406 vs 1393 (tie), product `/recall` 1346 vs 1393 (trail). That run happened before S6 and is one seed, so S6 (three seeds, frozen SHA) is still open. See the [2026-12-06 closeout](./competitive/cycle-closeout.md) and the [pin](../benchmarks/artifacts/locomo-same-protocol-20261206.md).
+
 ## What "SOTA" is allowed to mean here
 
 Per the cycle-closeout SOP, competitive language requires a **frozen same-pin win**. The claim this plan works toward is:

@@ -93,10 +93,10 @@ Start at **[docs/README.md](docs/README.md)**.
 
 ## Benchmarks
 
-**As of 2026-08-16 remasure** on product SHA `1b5ab3e`. Vendors publish a
-**percent per suite** (LoCoMo / LongMemEval / BEAM). That is the industry
-scoreboard. **Not SOTA.** Cells below are **sourced claims**, not a same-pin
-bake-off (n, top-k, judge, and sometimes the metric differ).
+**As of 2026-12-06** on product SHA `8629b85`. Vendors publish a **percent per
+suite** (LoCoMo / LongMemEval / BEAM). That is the industry scoreboard.
+**Not SOTA.** Cells in the first table are **sourced claims**, not a same-pin
+bake-off (n, top-k, judge, answerer, and sometimes the metric differ).
 
 Full sourced table:
 **[docs/benchmarks/published-claims.md](docs/benchmarks/published-claims.md)**.
@@ -104,47 +104,47 @@ Harness peer: [mem0ai/memory-benchmarks](https://github.com/mem0ai/memory-benchm
 
 | | LoCoMo | LongMemEval | BEAM 1M | BEAM 10M |
 | --- | ---: | ---: | ---: | ---: |
-| **Brainy** | **11.4%** full `/recall` (n=1540) · 70.0% 1×30 | **20%** LME-20 `/recall` (4/20) · **4%** (n=100 hist.) | not run (40% on 100K/20q this cycle) | not run |
+| **Brainy** | **87.4%** product `/recall` · **91.3%** search + answerer (n=1540, Mem0's judge, `gpt-5.1`) | **20%** LME-20 `/recall` (4/20, old stack; not re-run) | not run | not run |
 | **Mem0 Platform** | **92.5%** | **94.4%** | **64.1** | **48.6** |
 | **Zep** | **75.14%** | 71.2% | — | — |
 | **SuperMemory** | 77.1% | 95% Recall@15 | — | — |
 | **Letta** | 74.0% | — | — | — |
 | **Hindsight** | 92.0% | 94.6% | 73.9% | 64.1% |
 
-Brainy’s **11.4%** is this cycle’s **full** LoCoMo on product `/recall` (n=1540).
-The 2026-07-31 **49.8%** was search + harness answerer on an older stack — do not
-mix. Vendor 90+ percents are also n=1540-class **LLM-over-search** (Mem0 top-k 200),
-not Brainy `/recall`. Why the dip: [docs/benchmarks/artifacts/locomo-full-recall-dip-why-20260817.md](docs/benchmarks/artifacts/locomo-full-recall-dip-why-20260817.md).
-SuperMemory’s 95 is **Recall@15**, not LLM-judge. Graphiti OSS has no
-published %. Zep LoCoMo was disputed (Mem0 re-ran Zep at 58.44%; Zep publishes
-75.14%).
+Brainy's LoCoMo cells use Mem0's published answer prompt and judge with
+`gpt-5.1`; Mem0's 92.5% used `gpt-5`. On our runner with `gpt-5.1`, Mem0
+Platform measures 90.5% (next table). Under this repo's stricter judge the
+same Brainy answers score 74.4% (`/recall`) and 78.8% (search + answerer).
+The earlier **11.4%** full `/recall` pin (2026-08-15) was a different product
+path and judge. SuperMemory's 95 is **Recall@15**, not LLM-judge. Graphiti OSS
+has no published %. Zep LoCoMo was disputed (Mem0 re-ran Zep at 58.44%; Zep
+publishes 75.14%).
 
 ### Same-pin
 
-Same dataset SHA, judge temperature, and question set. We **trail
-open-domain** on this pin.
+Same dataset SHA, question set (n=1540), runner, answer prompt, judge, and
+models for both systems, both ingested fresh on 2026-12-06. A row is a lead or
+a trail only when the paired test (exact McNemar) says so.
 
-| Suite | Brainy (`1b5ab3e`, 2026-08-15) | Mem0 Platform | Graphiti OSS / Zep |
+| Suite | Brainy (`8629b85`) | Mem0 Platform | Read |
 | --- | ---: | ---: | --- |
-| LoCoMo 1×30 | **70.0%** (21/30; MH 10/10, OD **0/4**, temporal 11/16) | **36.7%** (11/30; MH 6/10, OD 3/4, temporal 2/16) this cycle | no same-pin |
-| OpMem | **100%** (13/13) | **76.9%** (10/13) this cycle | no pin |
-| Marketing vertical | **100%** (17/17) | **23.5%** (4/17 empirical) this cycle | no pin |
-| LongMemEval-20 | **20%** (4/20) product `/recall` | no fair pin on this harness | no pin |
-| BEAM 100K | **40%** (8/20) search+harness | see published % above | no pin |
+| LoCoMo, search + shared answerer, Mem0's judge | **91.3%** (1406/1540) | **90.5%** (1393/1540) | **Tie** (p=0.25) |
+| — multi-hop / temporal / open-domain | 258/282 · 289/321 · 69/96 | 261/282 · 287/321 · 60/96 | Tie · tie · leans Brainy, not claimed |
+| LoCoMo, same answers, strict judge | **78.8%** (1214/1540) | **78.6%** (1211/1540) | **Tie** (p=0.89) |
+| LoCoMo, product `/recall` (smaller reader, 60 memories) | **87.4%** (1346/1540) | 90.5% (1393/1540) | **Trail**, −3.0 pp (p<0.001) |
+| OpMem (13 fixtures, our suite) | **13/13** | **9/13** this cycle | Lead on our own suite |
+| Marketing vertical (17 fixtures) | **17/17** | not re-run (4/17 on 2026-08-15) | No current pin |
+| LongMemEval, BEAM | not re-run on this stack | no pin | Not measured |
 
-Skip-ingest stratified 180 on this VM (not public LoCoMo, not this 1×30 pin):
-**152/180** product `/recall` (MH 28/33, OD **4/11** trail, SH 87/98,
-temporal 33/38). Not 90% (162/180 on that sample). Details:
-[docs/benchmarks/README.md](docs/benchmarks/README.md).
+We **trail** on the product `/recall` path, and **open-domain is the lowest
+category** for Brainy (71.9%). Multi-hop under the strict judge is 57.1% for
+Brainy and 58.5% for Mem0. Brainy was scored twice with a fix in between, so
+its second run is not blind; one seed; `gpt-5.1` instead of Mem0's `gpt-5`.
 
-Mem0 **OSS** was not re-measured. Reproduce and artifacts:
-**[docs/benchmarks](docs/benchmarks/README.md)**. Pins:
-[LoCoMo](docs/benchmarks/artifacts/locomo-fresh-1x30-20260815.md) ·
-[Mem0 same-pin](docs/benchmarks/artifacts/locomo-mem0-fresh-1x30-20260815.md) ·
-[OpMem](docs/benchmarks/artifacts/opmem-fresh-local-20260815.md) ·
-[marketing](docs/benchmarks/artifacts/marketing-fresh-local-20260815.md) ·
-[LME-20](docs/benchmarks/artifacts/lme20-fresh-20260815.md) ·
-[BEAM 100K](docs/benchmarks/artifacts/beam-100k-fresh-20260815.md).
+Mem0 **OSS**, Zep, Graphiti, Letta, SuperMemory and Hindsight were not run.
+Method, paired statistics, caveats, and reproduce commands:
+**[docs/benchmarks](docs/benchmarks/README.md)** ·
+[same-protocol LoCoMo pin](docs/benchmarks/artifacts/locomo-same-protocol-20261206.md).
 
 ## Status
 

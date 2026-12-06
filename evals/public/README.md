@@ -84,7 +84,48 @@ Public-suite peer: [mem0ai/memory-benchmarks](https://github.com/mem0ai/memory-b
 Sourced vendor percents: [published-claims.md](../../docs/benchmarks/published-claims.md).
 Do not mix their published 90%+ LoCoMo with our 1×30 pin.
 
-## Same-pin vs Mem0 Platform
+## Same-protocol LoCoMo: Brainy and Mem0 Platform under Mem0's published prompts
+
+`locomo/run_protocol.py` runs both systems through one runner:
+
+- Mem0's published answer prompt and judge prompt, vendored unmodified in
+  `locomo/mem0_protocol.py` (from `mem0ai/memory-benchmarks` at commit
+  `4b61c5d`, Apache-2.0; see `NOTICE`).
+- top-k 200, the same answerer model and the same judge model for both.
+- Two verdicts per answer: Mem0's published judge and this repo's strict
+  judge. Report both.
+- Mem0 ingest mirrors Mem0's own runner (`locomo/mem0_ingest.py`: one turn per
+  add, `"{speaker}: {text}"`, unix `timestamp`, v3 add/search).
+- Brainy ingest is fail-closed (`locomo/brainy_ingest.py`): a run is void if
+  any extraction job fails.
+
+```bash
+cd evals
+# 1. Ingest (once per system). Both scripts are resumable.
+python3 -m public.locomo.brainy_ingest --base-url "$BRAINY_BASE_URL" --tenant-prefix my-run
+python3 -m public.locomo.mem0_ingest --namespace my-run          # needs MEM0_API_KEY
+
+# 2. Score. --stratified 0 is every scored question (n=1540).
+python3 -m public.locomo.run_protocol --system brainy --tenant-prefix my-run \
+  --stratified 0 --answerer-model gpt-5.1 --judge-model gpt-5.1 --run-id my-brainy
+python3 -m public.locomo.run_protocol --system mem0 --mem0-namespace my-run \
+  --stratified 0 --answerer-model gpt-5.1 --judge-model gpt-5.1 --run-id my-mem0
+# Brainy's own answer path (POST /recall, reader):
+python3 -m public.locomo.run_protocol --system brainy --lane product-recall \
+  --tenant-prefix my-run --stratified 0 --run-id my-brainy-recall
+
+# 3. Paired comparison (discordant pairs, exact McNemar, bootstrap interval).
+python3 -m public.locomo.compare_runs ../docs/benchmarks/runs/my-brainy.jsonl \
+  ../docs/benchmarks/runs/my-mem0.jsonl --label-a brainy --label-b mem0
+```
+
+Read a result as a lead only when the paired test says so. Two systems within
+a point of each other on 1,540 questions are tied.
+
+Mem0's published run uses `gpt-5` for the answerer and the judge. Use the same
+model for both systems, and state which one.
+
+## Same-pin vs Mem0 Platform (1×30 smoke)
 
 `run_smoke.py --system mem0` uses `backends/mem0.py` (Mem0 Platform API, not
 Mem0 OSS). Requires `MEM0_API_KEY`. Same dataset SHA / judge / question set as
