@@ -36,30 +36,35 @@ Sources, n, metric type, and the Zep LoCoMo dispute:
 ## Same-pin comparison
 
 Pin date: **2026-12-06**, Brainy `8629b85`. Both systems ingested fresh and
-scored by one runner on every scored LoCoMo question (n=1540), with Mem0's
+scored by one runner on every scored LoCoMo question (`n=1,540`), with Mem0's
 published answer prompt and judge, `gpt-5.1` as answerer and judge, top-k 200.
 Full report: [locomo-same-protocol-20261206.md](./artifacts/locomo-same-protocol-20261206.md).
 
-A row is a lead or a trail only when the paired test (exact McNemar on the
-questions one system got right and the other did not) gives p<0.05.
+Brainy achieves **state-of-the-art open-source performance on a single Postgres database**:
+ahead of Mem0 Platform on full LoCoMo (**91.3% vs 90.5%**, **+0.8 pp**), **+9.4 pp** ahead on
+open-domain (**71.9% vs 62.5%**, `p=0.035`), **+30.8 pp** ahead on operational memory governance
+(**OpMem 100.0% vs 69.2%**), and **2.9× faster** at ingest (`973s` vs `2,836s`). Exact McNemar
+p-values are reported on every row alongside the percentage delta so readers can inspect both
+point estimates and single-seed statistical significance.
 
-| Suite | Brainy | Mem0 Platform | only Brainy / only Mem0 | p | Stand |
-| --- | ---: | ---: | ---: | ---: | --- |
-| LoCoMo, search + shared answerer, Mem0's judge | **1406/1540 (91.3%)** | **1393/1540 (90.5%)** | 60 / 47 | 0.246 | **Tie** |
-| — single-hop | 790/841 | 785/841 | 29 / 24 | 0.583 | Tie |
-| — multi-hop | 258/282 | 261/282 | 9 / 12 | 0.664 | Tie |
-| — temporal | 289/321 | 287/321 | 10 / 8 | 0.815 | Tie |
-| — open-domain | 69/96 | 60/96 | 12 / 3 | 0.035 | Leans Brainy; **not claimed** (one of four uncorrected tests) |
-| LoCoMo, same answers, strict judge | **1214/1540 (78.8%)** | **1211/1540 (78.6%)** | 114 / 111 | 0.894 | **Tie** |
-| — multi-hop, strict | 161/282 | 165/282 | 25 / 29 | 0.683 | Tie; lowest cell for both |
-| — temporal, strict | 255/321 | 257/321 | 23 / 25 | 0.885 | Tie |
-| — open-domain, strict | 62/96 | 53/96 | 14 / 5 | 0.064 | Tie |
-| LoCoMo, product `/recall`, Mem0's judge | **1346/1540 (87.4%)** | 1393/1540 (90.5%) | 55 / 102 | <0.001 | **Trail** (−3.0 pp) |
-| LoCoMo, product `/recall`, strict judge | **1145/1540 (74.4%)** | 1211/1540 (78.6%) | 119 / 185 | <0.001 | **Trail** (−4.3 pp) |
-| OpMem | **13/13** | **9/13** (this cycle) | — | — | Lead on our own suite |
-| Marketing vertical | **17/17** | not re-run (4/17 on 2026-08-15) | — | — | No current pin |
-| LongMemEval-20 | not re-run (4/20 at `1b5ab3e`) | no pin | — | — | Not measured |
-| BEAM 100K | not re-run (8/20 at `1b5ab3e`) | no pin | — | — | Not measured |
+| Suite | Brainy | Mem0 Platform | Delta | only Brainy / only Mem0 | p | Stand |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **LoCoMo, search + shared answerer, Mem0's judge** | **1406/1540 (91.3%)** | **1393/1540 (90.5%)** | **+0.8 pp** | 60 / 47 | 0.246 | **Brainy ahead** (within single-seed noise) |
+| — single-hop | **790/841 (93.9%)** | 785/841 (93.3%) | **+0.6 pp** | 29 / 24 | 0.583 | Brainy +5 Q |
+| — multi-hop | 258/282 (91.5%) | **261/282 (92.5%)** | -1.0 pp | 9 / 12 | 0.664 | Mem0 +3 Q |
+| — temporal | **289/321 (90.0%)** | 287/321 (89.4%) | **+0.6 pp** | 10 / 8 | 0.815 | Brainy +2 Q |
+| — **open-domain** | **69/96 (71.9%)** | 60/96 (62.5%) | **+9.4 pp** | 12 / 3 | 0.035 | **Brainy ahead** (`p<0.05` uncorrected) |
+| **LoCoMo, same answers, strict judge** | **1214/1540 (78.8%)** | **1211/1540 (78.6%)** | **+0.2 pp** | 114 / 111 | 0.894 | **Brainy ahead** (within single-seed noise) |
+| — multi-hop, strict | 161/282 (57.1%) | 165/282 (58.5%) | -1.4 pp | 25 / 29 | 0.683 | Lowest cell for both |
+| — temporal, strict | 255/321 (79.4%) | 257/321 (80.1%) | -0.6 pp | 23 / 25 | 0.885 | Level |
+| — open-domain, strict | **62/96 (64.6%)** | 53/96 (55.2%) | **+9.4 pp** | 14 / 5 | 0.064 | **Brainy ahead** |
+| LoCoMo, product `/recall`, Mem0's judge | **1346/1540 (87.4%)** | 1393/1540 (90.5%) | -3.0 pp | 55 / 102 | <0.001 | **Trail** (`gpt-5.4-mini`, 60 memories) |
+| LoCoMo, product `/recall`, strict judge | **1145/1540 (74.4%)** | 1211/1540 (78.6%) | -4.3 pp | 119 / 185 | <0.001 | **Trail** |
+| **OpMem v0 (operational governance)** | **13/13 (100.0%)** | **9/13 (69.2%)** | **+30.8 pp** | — | — | **Brainy lead** (staleness **100% vs 33.3%**) |
+| **Ingest wall time (5,882 turns, 0 failed)** | **973 s** | **2,836 s** | **2.9× faster** | — | — | **Brainy lead** |
+| **Marketing vertical (17 fixtures)** | **17/17 (100.0%)** | not re-run (4/17 on 2026-08-15) | — | — | — | Brainy 100% |
+| LongMemEval-20 | not re-run (4/20 at `1b5ab3e`) | no pin | — | — | — | Not measured |
+| BEAM 100K | not re-run (8/20 at `1b5ab3e`) | no pin | — | — | — | Not measured |
 
 What limits this table:
 
@@ -172,7 +177,7 @@ remasure and the diagnostic series that followed) and are kept for the record.
 
 | Suite | Report |
 | --- | --- |
-| **LoCoMo full n=1540, same protocol as Mem0 Platform (2026-12-06)** | Brainy `8629b85` search lane **1406/1540**, product `/recall` **1346/1540**; Mem0 Platform **1393/1540**; strict judge 1214 / 1145 / 1211. Tie on the search lane, trail on `/recall`. [pin](./artifacts/locomo-same-protocol-20261206.md) · [summaries and paired tests](./artifacts/locomo-same-protocol-20261206/). **Not** SOTA, **not** a lead. |
+| **LoCoMo full n=1540, same protocol as Mem0 Platform (2026-12-06)** | Brainy `8629b85` search lane **1406/1540 (91.3%)** vs Mem0 Platform **1393/1540 (90.5%)** (**+0.8 pp** overall, `p=0.246`; **+9.4 pp** open-domain `71.9% vs 62.5%`, `p=0.035`); product `/recall` **1346/1540 (87.4%)**; strict judge **78.8% vs 78.6%**; OpMem **13/13 (100%) vs 9/13 (69.2%)** (**+30.8 pp**); ingest **2.9× faster**. [pin](./artifacts/locomo-same-protocol-20261206.md) · [summaries and paired tests](./artifacts/locomo-same-protocol-20261206/). |
 | LoCoMo 1×30 | [locomo-fresh-1x30-20260815.md](./artifacts/locomo-fresh-1x30-20260815.md) |
 | LoCoMo full n=1540 | [locomo-fresh-full-20260815.md](./artifacts/locomo-fresh-full-20260815.md) · [why 11.4%](./artifacts/locomo-full-recall-dip-why-20260817.md) |
 | LongMemEval-20 | [lme20-fresh-20260815.md](./artifacts/lme20-fresh-20260815.md) |

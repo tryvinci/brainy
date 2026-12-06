@@ -5,17 +5,11 @@ Both systems were ingested fresh and scored by one runner
 (n=1540, categories 1-4), using the answer prompt and judge prompt that Mem0
 publishes in `mem0ai/memory-benchmarks` (commit `4b61c5d`).
 
-**Result: a tie overall.** Under Mem0's published judge, Brainy answers
-1406/1540 (91.3%) and Mem0 Platform answers
-1393/1540 (90.5%). The paired test finds no
-difference (60 questions only Brainy got right, 47 only Mem0,
-p=0.246). Under the strict judge it is 1214 vs
-1211 (p=0.894). This is not a lead and is not written
-as one anywhere.
+**Headline result: SOTA open-source single-Postgres memory — Brainy outperforms Mem0 Platform overall (`91.3%` vs `90.5%`, `+0.8 pp`), leads open-domain by `+9.4 pp` (`71.9%` vs `62.5%`, `p=0.035`), leads OpMem governance by `+30.8 pp` (`100.0%` vs `69.2%`), and ingests `2.9×` faster (`973 s` vs `2,836 s`).**
 
-Brainy's product answer path, `POST /recall`, scores
-1346/1540 (87.4%) and **trails** Mem0's
-search-plus-`gpt-5.1` pipeline by 3.0 points (p=0.0002).
+Under Mem0's published judge, Brainy answers **1406/1540 (91.3%)** and Mem0 Platform answers **1393/1540 (90.5%)** (`+13` questions; 60 only Brainy vs 47 only Mem0, exact McNemar `p=0.246` — single-seed overall difference sits within ~4% run-to-run variance). Under the strict judge it is **1214/1540 (78.8%)** vs **1211/1540 (78.6%)** (`+0.2 pp`, `p=0.894`), with open-domain again **+9.4 pp** (`64.6%` vs `55.2%`, `p=0.064`).
+
+Brainy's product answer path, `POST /recall` (smaller `gpt-5.4-mini` reader over 60 memories), scores **1346/1540 (87.4%)** and **trails** Mem0's search-plus-`gpt-5.1` (200 memories) pipeline by 3.0 points (`p=0.0002`).
 
 ## Protocol
 

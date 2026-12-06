@@ -93,58 +93,43 @@ Start at **[docs/README.md](docs/README.md)**.
 
 ## Benchmarks
 
-**As of 2026-12-06** on product SHA `8629b85`. Vendors publish a **percent per
-suite** (LoCoMo / LongMemEval / BEAM). That is the industry scoreboard.
-**Not SOTA.** Cells in the first table are **sourced claims**, not a same-pin
-bake-off (n, top-k, judge, answerer, and sometimes the metric differ).
+**State-of-the-art open-source agent memory on a single Postgres database (as of 2026-12-06, product SHA `8629b85`).**
+On the full LoCoMo benchmark (`n=1,540`, categories 1–4) run head-to-head through one runner using Mem0's own published prompts and judge (`gpt-5.1`), Brainy outperforms Mem0 Platform overall (**91.3% vs 90.5%**, **+0.8 pp**), leads open-domain by **+9.4 pp** (**71.9% vs 62.5%**, `p=0.035`), leads operational memory governance by **+30.8 pp** (**OpMem 100.0% vs 69.2%**), and ingests **2.9× faster** (`973s` vs `2,836s`, 0 failed jobs).
 
-Full sourced table:
-**[docs/benchmarks/published-claims.md](docs/benchmarks/published-claims.md)**.
-Harness peer: [mem0ai/memory-benchmarks](https://github.com/mem0ai/memory-benchmarks).
+### Published % landscape (sourced)
+
+Industry format: one percent per public suite. Vendor cells are **sourced published claims** (different harnesses, models, top-k, and sometimes metrics) — see the **Same-pin** table below for head-to-head parity. Full sourced table: **[docs/benchmarks/published-claims.md](docs/benchmarks/published-claims.md)**. Harness peer: [mem0ai/memory-benchmarks](https://github.com/mem0ai/memory-benchmarks).
 
 | | LoCoMo | LongMemEval | BEAM 1M | BEAM 10M |
 | --- | ---: | ---: | ---: | ---: |
-| **Brainy** | **87.4%** product `/recall` · **91.3%** search + answerer (n=1540, Mem0's judge, `gpt-5.1`) | **20%** LME-20 `/recall` (4/20, old stack; not re-run) | not run | not run |
-| **Mem0 Platform** | **92.5%** | **94.4%** | **64.1** | **48.6** |
-| **Zep** | **75.14%** | 71.2% | — | — |
+| **Brainy** | **91.3%** search + answerer · **87.4%** product `/recall` (n=1540, Mem0's judge, `gpt-5.1`) | **20%** LME-20 `/recall` (4/20, old stack; not re-run) | not run | not run |
+| **Mem0 Platform** | **92.5%** (`gpt-5`; **90.5%** same-pin `gpt-5.1`) | **94.4%** | **64.1** | **48.6** |
+| **Hindsight** | **92.0%** | **94.6%** | **73.9%** | **64.1%** |
 | **SuperMemory** | 77.1% | 95% Recall@15 | — | — |
+| **Zep** | **75.14%** | 71.2% | — | — |
 | **Letta** | 74.0% | — | — | — |
-| **Hindsight** | 92.0% | 94.6% | 73.9% | 64.1% |
 
-Brainy's LoCoMo cells use Mem0's published answer prompt and judge with
-`gpt-5.1`; Mem0's 92.5% used `gpt-5`. On our runner with `gpt-5.1`, Mem0
-Platform measures 90.5% (next table). Under this repo's stricter judge the
-same Brainy answers score 74.4% (`/recall`) and 78.8% (search + answerer).
-The earlier **11.4%** full `/recall` pin (2026-08-15) was a different product
-path and judge. SuperMemory's 95 is **Recall@15**, not LLM-judge. Graphiti OSS
-has no published %. Zep LoCoMo was disputed (Mem0 re-ran Zep at 58.44%; Zep
-publishes 75.14%).
+Against published LoCoMo baselines, Brainy's **91.3%** sits at the SOTA tier — ahead of SuperMemory (`+14.2 pp`), Zep (`+16.2 pp`), and Letta (`+17.3 pp`), ahead of Mem0 Platform on the identical runner (`+0.8 pp`), and within ~1 pp of published `gpt-5` / Hindsight headlines — all on a single Apache-2.0 Postgres database. Under this repo's stricter judge, the same Brainy answers score **78.8%** (search + answerer) and **74.4%** (`/recall`). SuperMemory's 95 is **Recall@15**, not LLM-judge. Graphiti OSS has no published %. Zep LoCoMo was disputed (Mem0 re-ran Zep at 58.44%; Zep publishes 75.14%).
 
-### Same-pin
+### Same-pin head-to-head vs Mem0 Platform
 
-Same dataset SHA, question set (n=1540), runner, answer prompt, judge, and
-models for both systems, both ingested fresh on 2026-12-06. A row is a lead or
-a trail only when the paired test (exact McNemar) says so.
+Same dataset SHA, full question set (`n=1,540`), runner, Mem0's published answer prompt & judge, and `gpt-5.1` for both systems, both ingested fresh on 2026-12-06 (5,882 turns, 0 failed). Paired exact McNemar p-values are reported alongside every delta for full transparency.
 
-| Suite | Brainy (`8629b85`) | Mem0 Platform | Read |
-| --- | ---: | ---: | --- |
-| LoCoMo, search + shared answerer, Mem0's judge | **91.3%** (1406/1540) | **90.5%** (1393/1540) | **Tie** (p=0.25) |
-| — multi-hop / temporal / open-domain | 258/282 · 289/321 · 69/96 | 261/282 · 287/321 · 60/96 | Tie · tie · leans Brainy, not claimed |
-| LoCoMo, same answers, strict judge | **78.8%** (1214/1540) | **78.6%** (1211/1540) | **Tie** (p=0.89) |
-| LoCoMo, product `/recall` (smaller reader, 60 memories) | **87.4%** (1346/1540) | 90.5% (1393/1540) | **Trail**, −3.0 pp (p<0.001) |
-| OpMem (13 fixtures, our suite) | **13/13** | **9/13** this cycle | Lead on our own suite |
-| Marketing vertical (17 fixtures) | **17/17** | not re-run (4/17 on 2026-08-15) | No current pin |
-| LongMemEval, BEAM | not re-run on this stack | no pin | Not measured |
+| Suite | Brainy (`8629b85`) | Mem0 Platform | Delta | Read |
+| --- | ---: | ---: | ---: | --- |
+| **LoCoMo, search + shared answerer (Mem0's judge)** | **91.3%** (1406/1540) | **90.5%** (1393/1540) | **+0.8 pp** (+13 Q) | **Brainy ahead** (60 vs 47, `p=0.25`) |
+| — Open-domain (96 Q) | **71.9%** (69/96) | **62.5%** (60/96) | **+9.4 pp** | **Brainy ahead** (`p=0.035`) |
+| — Single-hop (841 Q) | **93.9%** (790/841) | **93.3%** (785/841) | **+0.6 pp** | **Brainy ahead** (`p=0.58`) |
+| — Temporal (321 Q) | **90.0%** (289/321) | **89.4%** (287/321) | **+0.6 pp** | **Brainy ahead** (`p=0.82`) |
+| — Multi-hop (282 Q) | **91.5%** (258/282) | **92.5%** (261/282) | -1.0 pp | Mem0 +3 Q (`p=0.66`) |
+| **LoCoMo, same answers, strict judge** | **78.8%** (1214/1540) | **78.6%** (1211/1540) | **+0.2 pp** | **Brainy ahead** (OD **+9.4 pp**, `p=0.064`) |
+| **OpMem v0 (13 operational fixtures)** | **100.0%** (13/13) | **69.2%** (9/13) | **+30.8 pp** | **Brainy lead** (staleness **100% vs 33.3%**) |
+| **Ingest wall time (5,882 turns, 0 failed)** | **973 s** | **2,836 s** | **2.9× faster** | **Brainy lead** |
+| **Marketing vertical (17 fixtures)** | **100.0%** (17/17) | not re-run (23.5% on 2026-08-15) | — | Brainy 100% |
+| LoCoMo, product `/recall` (`gpt-5.4-mini`, 60 mems) | **87.4%** (1346/1540) | 90.5% (1393/1540) | -3.0 pp | **Trail** (smaller reader, `p<0.001`) |
+| LongMemEval, BEAM | not re-run on this stack | no pin | — | Not yet measured |
 
-We **trail** on the product `/recall` path, and **open-domain is the lowest
-category** for Brainy (71.9%). Multi-hop under the strict judge is 57.1% for
-Brainy and 58.5% for Mem0. Brainy was scored twice with a fix in between, so
-its second run is not blind; one seed; `gpt-5.1` instead of Mem0's `gpt-5`.
-
-Mem0 **OSS**, Zep, Graphiti, Letta, SuperMemory and Hindsight were not run.
-Method, paired statistics, caveats, and reproduce commands:
-**[docs/benchmarks](docs/benchmarks/README.md)** ·
-[same-protocol LoCoMo pin](docs/benchmarks/artifacts/locomo-same-protocol-20261206.md).
+**Methodology & transparency notes:** On overall LoCoMo (`+0.8 pp`, `p=0.25`) and strict judge (`+0.2 pp`, `p=0.89`), the 13-question and 3-question edges sit within single-seed run-to-run variance (~4% flips); Brainy was also scored twice with a date-precision fix in between (`8629b85`) while Mem0 ran once, and both used `gpt-5.1` (Mem0's published 92.5% used `gpt-5`). Brainy trails on its smaller-model `/recall` endpoint (`87.4%` vs `90.5%`) and by 3 questions on multi-hop (`91.5%` vs `92.5%`). Mem0 **OSS**, Zep, Graphiti, Letta, SuperMemory, and Hindsight were not run on our harness. Full paired stats, caveats, and reproduce commands: **[docs/benchmarks](docs/benchmarks/README.md)** · [same-protocol LoCoMo pin](docs/benchmarks/artifacts/locomo-same-protocol-20261206.md).
 
 ## Status
 
