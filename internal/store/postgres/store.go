@@ -162,6 +162,12 @@ func hydrateMemoryRecord(record memory.MemoryRecord, rawExplain, rawMetadata []b
 	record.Explain = decodeExplain(rawExplain)
 	record.Metadata = decodeMetadata(rawMetadata)
 	record.CorrectedAt = correctedAt
+	// Event time is reported in UTC. A server in another zone would otherwise
+	// serialize an evening session as the next calendar day.
+	if observedAt != nil {
+		utc := observedAt.UTC()
+		observedAt = &utc
+	}
 	record.ObservedAt = observedAt
 	record.SupersededAt = supersededAt
 	if record.Vertical == "" {
@@ -571,6 +577,121 @@ LIMIT $5`
 		ranks[rec.MemoryID] = norm
 	}
 	return out, ranks, nil
+}
+
+// ftsTermsFromPatterns returns the sanitized lexical terms behind an OR query.
+func ftsTermsFromPatterns(patterns []string) []string {
+	q := ftsQueryFromPatterns(patterns)
+	if q == "" {
+		return nil
+	}
+	return strings.Split(q, " | ")
+}
+
+// SearchMemoriesBM25 ranks a subject's memories by an IDF-weighted lexical
+// score. ts_rank_cd has no inverse document frequency, so in an OR query a
+// speaker name that appears in every turn weighs as much as the one rare word
+// that identifies the answer. Here each matched term contributes its BM25 IDF
+// (document frequency measured inside the subject), with BM25 length
+// normalization. Term frequency is treated as binary: memories are a sentence
+// or a turn, where tf is almost always 1.
+func (s *Store) SearchMemoriesBM25(ctx context.Context, tenantID, subjectID string, patterns []string, limit int, includeSuperseded bool) ([]memory.MemoryRecord, map[string]float64, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	terms := ftsTermsFromPatterns(patterns)
+	if len(terms) == 0 {
+		return nil, nil, nil
+	}
+	lifecycle := `('archived', 'suppressed', 'superseded')`
+	if includeSuperseded {
+		lifecycle = `('archived', 'suppressed')`
+	}
+	// Subject first: the btree on (tenant_id, subject_id) bounds the scan to one
+	// subject. Driving from the global GIN index instead would visit every
+	// tenant's rows for a common query word before filtering.
+	sql := `
+WITH terms AS (
+  SELECT t AS term, to_tsquery('english', t) AS tq FROM unnest($4::text[]) AS t
+),
+subj AS MATERIALIZED (
+  SELECT m.memory_id, m.content_tsv, greatest(length(m.content), 1)::float8 AS len
+  FROM memory_records m
+  WHERE m.tenant_id = $1 AND m.subject_id = $2 AND m.status = $3
+    AND m.lifecycle_state NOT IN ` + lifecycle + `
+    AND m.content_tsv IS NOT NULL
+),
+hits AS MATERIALIZED (
+  SELECT sc.memory_id, sc.len, t.term
+  FROM subj sc JOIN terms t ON t.tq <> ''::tsquery AND sc.content_tsv @@ t.tq
+),
+df AS MATERIALIZED (SELECT term, count(*)::float8 AS n FROM hits GROUP BY term),
+tot AS MATERIALIZED (
+  SELECT greatest(count(*), 1)::float8 AS n, greatest(avg(len), 1)::float8 AS avglen FROM subj
+),
+scored AS (
+  SELECT h.memory_id,
+         sum(ln(1 + (tot.n - df.n + 0.5) / (df.n + 0.5)))
+           * 2.2 / (1 + 1.2 * (0.25 + 0.75 * max(h.len) / max(tot.avglen))) AS lex_rank
+  FROM hits h JOIN df USING (term) CROSS JOIN tot
+  GROUP BY h.memory_id
+)
+SELECT ` + memoryRecordSelectCols + `, scored.lex_rank
+FROM memory_records JOIN scored USING (memory_id)
+ORDER BY scored.lex_rank DESC, updated_at DESC
+LIMIT $5`
+	rows, err := s.pool.Query(ctx, sql, tenantID, subjectID, memory.StatusActive, terms, limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	out := make([]memory.MemoryRecord, 0, limit)
+	ranks := make(map[string]float64, limit)
+	for rows.Next() {
+		rec, rank, err := scanMemoryRowWithRank(rows)
+		if err != nil {
+			return nil, nil, err
+		}
+		out = append(out, rec)
+		ranks[rec.MemoryID] = rank
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return out, ranks, nil
+}
+
+// ListSessionEpisodes returns the verbatim turn episodes of the given sessions
+// so a retrieved turn can be read with the turns around it.
+func (s *Store) ListSessionEpisodes(ctx context.Context, tenantID, subjectID string, sessionIDs []string, limit int) ([]memory.MemoryRecord, error) {
+	if len(sessionIDs) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 2000
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT `+memoryRecordSelectCols+`
+FROM memory_records
+WHERE tenant_id = $1 AND subject_id = $2 AND status = $3
+  AND primitive = 'episode'
+  AND lifecycle_state NOT IN ('archived', 'suppressed')
+  AND metadata->>'session_id' = ANY($4)
+LIMIT $5
+`, tenantID, subjectID, memory.StatusActive, sessionIDs, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []memory.MemoryRecord
+	for rows.Next() {
+		record, err := scanMemoryRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, record)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) searchMemoriesILIKE(ctx context.Context, tenantID, subjectID string, patterns []string, limit int, includeSuperseded bool) ([]memory.MemoryRecord, error) {

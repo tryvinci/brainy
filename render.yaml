@@ -43,6 +43,18 @@ services:
       # Optional hybrid LLM reader over evidence packets (recall contract).
       - key: BRAINY_RECALL_LLM
         value: "1"
+      # Hybrid search + reader recall (docs/api.md#search, #recall). The reader
+      # needs a chat model: set BRAINY_READER_* or the BRAINY_PROVIDER_* trio.
+      - key: BRAINY_SEARCH_MODE
+        value: hybrid
+      - key: BRAINY_RECALL_MODE
+        value: reader
+      - key: BRAINY_READER_BASE_URL
+        sync: false
+      - key: BRAINY_READER_API_KEY
+        sync: false
+      - key: BRAINY_READER_MODEL
+        sync: false
 
   - type: worker
     name: brainy-worker-staging

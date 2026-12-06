@@ -144,7 +144,10 @@ class BrainyClient:
         scope: str | None = None,
         limit: int | None = None,
         include_historical: bool = False,
+        mode: str | None = None,
     ) -> dict[str, Any]:
+        """Search memories. ``mode`` is ``"hybrid"`` or ``"legacy"``; omit it
+        to use the server default."""
         q: dict[str, Any] = {
             "tenant_id": self._tenant(tenant_id),
             "subject_id": subject_id,
@@ -152,6 +155,7 @@ class BrainyClient:
             "vertical": vertical,
             "scope": scope,
             "limit": limit,
+            "mode": mode,
         }
         if include_historical:
             q["include_historical"] = "true"

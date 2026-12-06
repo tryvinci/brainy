@@ -33,6 +33,8 @@ export interface SearchParams {
   scope?: string;
   limit?: number;
   includeHistorical?: boolean;
+  /** "hybrid" = dense + BM25 rank fusion. Omit to use the server default. */
+  mode?: "hybrid" | "legacy";
 }
 
 export interface RecallParams {
@@ -40,7 +42,8 @@ export interface RecallParams {
   query: string;
   tenantId?: string;
   mode?: "context" | "enumerate" | "answer";
-  synthesis?: "auto" | "structured" | "llm";
+  /** "reader" = hybrid retrieval plus one grounded model call. Omit to use the server default. */
+  synthesis?: "auto" | "structured" | "llm" | "reader";
   vertical?: string;
   topK?: number;
   budgetTokens?: number;

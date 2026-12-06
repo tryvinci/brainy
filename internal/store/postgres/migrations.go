@@ -539,6 +539,17 @@ CREATE INDEX IF NOT EXISTS api_keys_tenant_lookup
 ON api_keys (tenant_id, created_at DESC);
 `,
 	},
+	{
+		version: 25,
+		name:    "session_episode_lookup",
+		sql: `
+-- Verbatim turn episodes are read back a session at a time (neighbor turns
+-- for a retrieved turn). Partial: only episode rows carry a session window.
+CREATE INDEX IF NOT EXISTS memory_records_session_episodes
+ON memory_records (tenant_id, subject_id, (metadata->>'session_id'))
+WHERE primitive = 'episode';
+`,
+	},
 }
 
 // EnsureContentFTSIndex builds the GIN index outside the migration txn.

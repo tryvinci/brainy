@@ -72,6 +72,14 @@ func (s *Service) Recall(ctx context.Context, req RecallRequest) (RecallResponse
 	if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.SubjectID) == "" || strings.TrimSpace(req.Query) == "" {
 		return RecallResponse{}, errors.New("tenant_id, subject_id, and q are required")
 	}
+	// Reader path: hybrid retrieval + one grounded model call. Selected per
+	// request (synthesis="reader") or as the deployment default
+	// (BRAINY_RECALL_MODE=reader). An explicit oracle or other synthesis value
+	// keeps the structured path.
+	synth := strings.ToLower(strings.TrimSpace(req.Synthesis))
+	if strings.TrimSpace(req.OracleMode) == "" && readerHandles(req) && (synth == RecallModeReader || (synth == "" && ReaderRecallEnabled() && isGeneralMemoryRequest(req.Vertical, ""))) {
+		return s.recallWithReader(ctx, req)
+	}
 	modeExplicit := strings.TrimSpace(req.Mode) != ""
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	topK := req.TopK

@@ -164,7 +164,11 @@ func (r *Router) handleSearch(w http.ResponseWriter, req *http.Request) {
 		req.URL.Query().Get("vertical"),
 		req.URL.Query().Get("scope"),
 		req.URL.Query().Get("q"),
-		memory.SearchOptions{IncludeHistorical: includeHistorical, Limit: limit},
+		memory.SearchOptions{
+			IncludeHistorical: includeHistorical,
+			Limit:             limit,
+			Mode:              req.URL.Query().Get("mode"),
+		},
 	)
 	r.metrics.RecordSearch(time.Since(start), err != nil)
 	if err != nil {

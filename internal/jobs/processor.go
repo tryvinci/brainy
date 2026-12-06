@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -41,7 +42,7 @@ func NewProcessorWithExtractor(store memory.Store, metrics *observability.Metric
 		embedder:  embedding.Default(),
 		packs:     reg,
 		metrics:   metrics,
-		now:       time.Now().UTC,
+		now:       func() time.Time { return time.Now().UTC() },
 		id: func(prefix string) string {
 			return fmt.Sprintf("%s_%d", prefix, time.Now().UTC().UnixNano())
 		},
@@ -74,6 +75,14 @@ func (p *Processor) ProcessNext(ctx context.Context) (bool, error) {
 	if fencer, ok := p.store.(memory.LeaseFencer); ok {
 		_ = fencer.HeartbeatExtractionJob(ctx, job.JobID, job.LeaseOwner)
 		go renewExtractionLease(hbCtx, fencer, job)
+	}
+	// Stamp a stable ordering key so turn episodes keep conversation order even
+	// though jobs for one subject finish out of order across workers.
+	if job.Request.Metadata == nil {
+		job.Request.Metadata = map[string]any{}
+	}
+	if _, ok := job.Request.Metadata["ingest_seq"]; !ok {
+		job.Request.Metadata["ingest_seq"] = strconv.FormatInt(memory.TurnSeqBase(job.CreatedAt), 10)
 	}
 	extracted, err := p.extractor.Extract(ctx, job.Request)
 	if err != nil {

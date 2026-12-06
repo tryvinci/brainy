@@ -109,6 +109,7 @@ export class BrainyClient {
         scope: params.scope,
         limit: params.limit,
         include_historical: params.includeHistorical ? "true" : undefined,
+        mode: params.mode,
       },
     });
   }

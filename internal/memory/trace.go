@@ -72,6 +72,9 @@ type SearchTrace struct {
 	RepresentationStatus  string             `json:"representation_status,omitempty"`
 	Reranked              bool               `json:"reranked,omitempty"`
 	SessionWindowAdmitted int                `json:"session_window_admitted,omitempty"`
+	// TimingsMS breaks a hybrid search into its stages (embed, dense, lexical,
+	// fetch, rerank, neighbors) so slow retrieval can be attributed.
+	TimingsMS map[string]int64 `json:"timings_ms,omitempty"`
 }
 
 // AnalyzeQueryIntents is a deterministic intent classifier (Phase 4 starter).

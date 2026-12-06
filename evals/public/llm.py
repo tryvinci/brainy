@@ -82,22 +82,34 @@ def _is_local(base: str) -> bool:
     )
 
 
+def is_reasoning_model(model: str) -> bool:
+    """Model families that reject ``max_tokens`` and a non-default temperature."""
+    m = (model or "").strip().lower()
+    return m.startswith(("gpt-5", "o1", "o3", "o4"))
+
+
 def chat_completion(
     messages: list[dict[str, str]],
     config: LLMConfig,
     *,
     temperature: float = 0.0,
     force_json: bool = False,
+    max_tokens: int = 2048,
+    reasoning_effort: str = "",
 ) -> str:
     url = f"{config.base_url}/chat/completions"
-    payload: dict = {
-        "model": config.model,
-        "temperature": temperature,
-        "messages": messages,
+    payload: dict = {"model": config.model, "messages": messages}
+    if is_reasoning_model(config.model):
+        # Same handling as mem0ai/memory-benchmarks' LLMClient: these models
+        # take max_completion_tokens and only the default temperature.
+        payload["max_completion_tokens"] = max_tokens
+        if reasoning_effort:
+            payload["reasoning_effort"] = reasoning_effort
+    else:
+        payload["temperature"] = temperature
         # Reasoning models (e.g. gpt-oss) spend tokens on `reasoning` before
         # `content`; a low default leaves content null.
-        "max_tokens": 2048,
-    }
+        payload["max_tokens"] = max_tokens
     use_json = force_json and config.json_mode
     if use_json:
         payload["response_format"] = {"type": "json_object"}

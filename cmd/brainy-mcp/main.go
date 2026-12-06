@@ -218,6 +218,9 @@ func (s *mcpServer) callTool(ctx context.Context, name string, args map[string]a
 		if boolArg(args, "include_historical") {
 			q.Set("include_historical", "true")
 		}
+		if v := strArg(args, "search_mode"); v != "" {
+			q.Set("mode", v)
+		}
 		return s.doJSON(ctx, http.MethodGet, "/memories/search", q, nil)
 
 	case "brainy_recall":
@@ -353,6 +356,7 @@ func toolDefinitions() []map[string]any {
 					"vertical":           map[string]any{"type": "string"},
 					"limit":              map[string]any{"type": "integer"},
 					"include_historical": map[string]any{"type": "boolean"},
+					"search_mode":        map[string]any{"type": "string", "enum": []string{"hybrid", "legacy"}, "description": "hybrid = dense + BM25 rank fusion with neighbor turns. Defaults to the server setting."},
 				},
 			},
 		},
@@ -367,7 +371,7 @@ func toolDefinitions() []map[string]any {
 					"subject_id":            map[string]any{"type": "string"},
 					"query":                 map[string]any{"type": "string"},
 					"mode":                  map[string]any{"type": "string", "enum": []string{"context", "enumerate", "answer"}},
-					"synthesis":             map[string]any{"type": "string", "enum": []string{"auto", "structured", "llm"}},
+					"synthesis":             map[string]any{"type": "string", "enum": []string{"auto", "structured", "llm", "reader"}, "description": "reader = hybrid retrieval plus one grounded model call over dated, speaker-attributed memories. Defaults to the server setting."},
 					"view":                  map[string]any{"type": "string", "enum": []string{"current", "historical", "all"}},
 					"as_of":                 map[string]any{"type": "string"},
 					"top_k":                 map[string]any{"type": "integer"},

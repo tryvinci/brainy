@@ -170,6 +170,9 @@ type SearchOptions struct {
 	// ExpandSessionWindow admits bounded sibling memories from the top hits'
 	// sessions so multi-session and open-domain synthesis keeps local context.
 	ExpandSessionWindow bool
+	// Mode selects the retrieval path: "hybrid" (dense + lexical RRF) or
+	// "legacy". Empty uses BRAINY_SEARCH_MODE.
+	Mode string
 }
 
 type SearchResponse struct {

@@ -93,6 +93,22 @@ func BuildMemoryRecord(memoryID string, now time.Time, req IngestRequest, extrac
 			record.Primitive = p
 		}
 	}
+	if isTurnEpisode(extracted) {
+		record.Primitive = PrimitiveEpisode
+		record.ExtractionVersion = turnEpisodeVersion
+		if record.Metadata == nil {
+			record.Metadata = map[string]any{}
+		}
+		if sp, ok := extracted.Explain[MetadataSpeaker].(string); ok && sp != "" {
+			record.Metadata[MetadataSpeaker] = sp
+		}
+		if seq, ok := extracted.Explain[MetadataTurnSeq].(string); ok && seq != "" {
+			record.Metadata[MetadataTurnSeq] = seq
+		}
+		// The same words said in two sessions are two turns, not one memory.
+		session, _ := record.Metadata["session_id"].(string)
+		record.DedupeKey = DedupeKey(req.TenantID, req.SubjectID, "turn:"+session, record.Content)
+	}
 	if p, ok := extracted.Explain["primitive"].(string); ok && p != "" && record.Primitive == "" {
 		record.Primitive = p
 	}

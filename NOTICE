@@ -12,3 +12,12 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
+
+Third-party material
+
+evals/public/locomo/mem0_protocol.py is an unmodified copy of
+benchmarks/locomo/prompts.py from mem0ai/memory-benchmarks
+(https://github.com/mem0ai/memory-benchmarks, commit
+4b61c5d31b9c668a12b4f5e78064248a02c82d2b), Copyright Mem0, licensed under the
+Apache License, Version 2.0. It is used only by the evaluation harness, to run
+both systems under the answer prompt and judge that Mem0 publishes.

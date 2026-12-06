@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -66,6 +67,9 @@ type Service struct {
 	idfRankingEnabled bool
 	hybridReader      HybridReaderConfig
 	reranker          Reranker
+	reader            ReaderConfig
+	readerClient      *http.Client
+	queryEmbeds       *queryEmbedCache
 }
 
 type runtimeParts interface {
@@ -148,6 +152,11 @@ func (s *Service) WithEntityRanking(enabled bool) *Service {
 	return s
 }
 
+// utcNow is the service clock. It must be a function that reads the clock on
+// every call: the method value time.Now().UTC binds one instant, which froze
+// created_at and updated_at at process start for every record.
+func utcNow() time.Time { return time.Now().UTC() }
+
 func NewService(store Store) *Service {
 	reg, _ := pack.LoadRegistryFromDir("packs")
 	return NewServiceWithPacks(store, reg)
@@ -158,12 +167,13 @@ func NewServiceWithPacks(store Store, packs *pack.Registry) *Service {
 		packs = pack.NewRegistry()
 	}
 	return &Service{
-		store:     store,
-		extractor: NewDeterministicExtractor(),
-		embedder:  embedding.Default(),
-		packs:     packs,
-		now:       time.Now().UTC,
-		id:        defaultID,
+		store:       store,
+		extractor:   NewDeterministicExtractor(),
+		embedder:    embedding.Default(),
+		packs:       packs,
+		now:         utcNow,
+		id:          defaultID,
+		queryEmbeds: newQueryEmbedCache(queryEmbedCacheSize),
 	}
 }
 
@@ -179,6 +189,7 @@ func (s *Service) WithExtractor(extractor Extractor) *Service {
 func (s *Service) WithEmbedder(embedder embedding.Embedder) *Service {
 	if embedder != nil {
 		s.embedder = embedder
+		s.queryEmbeds = newQueryEmbedCache(queryEmbedCacheSize)
 	}
 	return s
 }
@@ -407,6 +418,9 @@ func (s *Service) Search(ctx context.Context, tenantID, subjectID, vertical, sco
 func (s *Service) SearchOpt(ctx context.Context, tenantID, subjectID, vertical, scope, query string, opts SearchOptions) (SearchResponse, error) {
 	if tenantID == "" || subjectID == "" || query == "" {
 		return SearchResponse{}, errors.New("tenant_id, subject_id, and q are required")
+	}
+	if SearchModeFor(opts.Mode, vertical, scope) == SearchModeHybrid {
+		return s.searchHybrid(ctx, tenantID, subjectID, vertical, scope, query, opts)
 	}
 
 	queryTokens := tokenize(query)
@@ -6499,6 +6513,15 @@ func looksLikeDateToken(token string) bool {
 
 const relativeRecencyBoostMax = 0.05
 
+// isCorrectedResult reports a memory a person corrected by hand. A correction
+// is that person's latest word on the memory, so it always takes the full
+// recency bonus: re-ingesting the old text later must not outrank it on
+// recency alone.
+func isCorrectedResult(result SearchResult) bool {
+	corrected, _ := result.Explain["corrected"].(bool)
+	return corrected
+}
+
 func applyRelativeRecencyBoost(ranked []rankedSearchResult) {
 	if len(ranked) == 0 {
 		return
@@ -6533,6 +6556,9 @@ func applyRelativeRecencyBoost(ranked []rankedSearchResult) {
 			} else {
 				bonus = relativeRecencyBoostMax * float64(idRank[ranked[i].result.MemoryID]) / float64(maxRank)
 			}
+			if isCorrectedResult(ranked[i].result) {
+				bonus = relativeRecencyBoostMax
+			}
 			ranked[i].result.Score += bonus
 			if ranked[i].result.Explain == nil {
 				ranked[i].result.Explain = map[string]any{}
@@ -6544,6 +6570,9 @@ func applyRelativeRecencyBoost(ranked []rankedSearchResult) {
 
 	for i := range ranked {
 		bonus := relativeRecencyBoostMax * float64(ranked[i].eventTime.Sub(minEvent)) / float64(span)
+		if isCorrectedResult(ranked[i].result) {
+			bonus = relativeRecencyBoostMax
+		}
 		ranked[i].result.Score += bonus
 		if ranked[i].result.Explain == nil {
 			ranked[i].result.Explain = map[string]any{}
