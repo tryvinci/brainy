@@ -130,6 +130,123 @@ func (p *ProviderEmbedder) Embed(ctx context.Context, text string) ([]float32, e
 	return values, nil
 }
 
+const providerEmbedBatchChunk = 64
+
+// EmbedBatch sends up to 64 texts per OpenAI-compatible /embeddings request,
+// cutting ingest embedding wall-clock latency by an order of magnitude.
+func (p *ProviderEmbedder) EmbedBatch(ctx context.Context, texts []string) ([][]float32, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
+	if len(texts) == 1 {
+		vec, err := p.Embed(ctx, texts[0])
+		if err != nil {
+			return nil, err
+		}
+		return [][]float32{vec}, nil
+	}
+	if !p.cfg.Configured() {
+		p.calls.Add(int64(len(texts)))
+		if p.cfg.Strict {
+			p.failures.Add(int64(len(texts)))
+			return nil, fmt.Errorf("embedding provider required in strict mode")
+		}
+		p.fallbacks.Add(int64(len(texts)))
+		return p.fallback.EmbedBatch(ctx, texts)
+	}
+	out := make([][]float32, len(texts))
+	for start := 0; start < len(texts); start += providerEmbedBatchChunk {
+		end := start + providerEmbedBatchChunk
+		if end > len(texts) {
+			end = len(texts)
+		}
+		chunk := texts[start:end]
+		p.calls.Add(1)
+		vecs, err := p.embedProviderBatch(ctx, chunk)
+		if err != nil {
+			p.failures.Add(1)
+			if p.cfg.Strict {
+				return nil, err
+			}
+			// Fall back per-chunk to local hash in soft-degrade mode.
+			p.fallbacks.Add(int64(len(chunk)))
+			localVecs, _ := p.fallback.EmbedBatch(ctx, chunk)
+			copy(out[start:end], localVecs)
+			continue
+		}
+		for i, v := range vecs {
+			if len(v) > 0 {
+				p.observedDim.Store(int64(len(v)))
+			}
+			out[start+i] = v
+		}
+	}
+	return out, nil
+}
+
+func (p *ProviderEmbedder) embedProviderBatch(ctx context.Context, texts []string) ([][]float32, error) {
+	payload := map[string]any{
+		"model": p.cfg.Model,
+		"input": texts,
+	}
+	if p.cfg.Dimensions > 0 && SupportsDimensions(p.cfg.Model) {
+		payload["dimensions"] = p.cfg.Dimensions
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := strings.TrimRight(p.cfg.BaseURL, "/") + "/embeddings"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if key := strings.TrimSpace(p.cfg.APIKey); key != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("embedding batch request: %w", err)
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, fmt.Errorf("embedding batch read: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("embedding batch status %d: %s", resp.StatusCode, truncate(string(respBody), 200))
+	}
+	var decoded struct {
+		Data []struct {
+			Index     int       `json:"index"`
+			Embedding []float64 `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(respBody, &decoded); err != nil {
+		return nil, fmt.Errorf("embedding batch decode: %w", err)
+	}
+	if len(decoded.Data) != len(texts) {
+		return nil, fmt.Errorf("embedding batch count mismatch: got %d want %d", len(decoded.Data), len(texts))
+	}
+	out := make([][]float32, len(texts))
+	for i, item := range decoded.Data {
+		idx := item.Index
+		if idx < 0 || idx >= len(texts) || out[idx] != nil {
+			idx = i
+		}
+		if len(item.Embedding) == 0 {
+			return nil, fmt.Errorf("embedding batch empty vector at index %d", idx)
+		}
+		vec := make([]float32, len(item.Embedding))
+		for j, v := range item.Embedding {
+			vec[j] = float32(v)
+		}
+		out[idx] = vec
+	}
+	return out, nil
+}
+
 func (p *ProviderEmbedder) embedProvider(ctx context.Context, text string) ([]float32, error) {
 	payload := map[string]any{
 		"model": p.cfg.Model,

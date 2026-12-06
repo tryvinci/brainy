@@ -70,6 +70,29 @@ func PrepareExtractedForPersist(extracted *ExtractedMemory, mode WriteMutationMo
 			return true
 		}
 	}
+	if mode == WriteModeBitemporal {
+		// Bitemporal conversational mode: never suppress on DELETE (rewrite to ADD),
+		// but link UPDATE targets via supersedes_memory_id so prior revisions move
+		// to lifecycle=superseded (still queryable with include_historical=true).
+		switch MemoryEventOf(*extracted) {
+		case MemoryEventNone:
+			return false
+		case MemoryEventDelete:
+			rewriteProviderEventAsAdd(extracted)
+			return true
+		case MemoryEventUpdate:
+			if tid := TargetMemoryIDOf(*extracted); tid != "" {
+				if extracted.Explain == nil {
+					extracted.Explain = map[string]any{}
+				}
+				extracted.Explain["assertion_kind"] = "corrective"
+				extracted.Explain["supersedes_memory_id"] = tid
+			}
+			return true
+		default:
+			return true
+		}
+	}
 	switch MemoryEventOf(*extracted) {
 	case MemoryEventNone, MemoryEventDelete:
 		return false

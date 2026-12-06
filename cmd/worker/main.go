@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"brainy/internal/config"
+	"brainy/internal/embedding"
 	"brainy/internal/jobs"
 	"brainy/internal/memory"
 	"brainy/internal/observability"
@@ -58,8 +59,9 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	extractor := buildWorkerExtractor(cfg, logger, store)
-	processor := jobs.NewProcessorWithExtractor(store, metrics, extractor).WithEmbedder(config.BuildEmbedder(cfg, logger))
+	embedder := config.BuildEmbedder(cfg, logger)
+	extractor := buildWorkerExtractor(cfg, logger, store, embedder)
+	processor := jobs.NewProcessorWithExtractor(store, metrics, extractor).WithEmbedder(embedder)
 	processor.PersistRuntime(context.Background())
 	switch cfg.WorkerMode {
 	case "loop":
@@ -78,7 +80,7 @@ func main() {
 	}
 }
 
-func buildWorkerExtractor(cfg config.Config, logger *slog.Logger, store *postgres.Store) memory.Extractor {
+func buildWorkerExtractor(cfg config.Config, logger *slog.Logger, store *postgres.Store, embedder embedding.Embedder) memory.Extractor {
 	providerCfg := memory.ProviderConfig{
 		BaseURL: cfg.ProviderBaseURL,
 		APIKey:  cfg.ProviderAPIKey,
@@ -88,11 +90,11 @@ func buildWorkerExtractor(cfg config.Config, logger *slog.Logger, store *postgre
 	}
 	if !providerCfg.Configured() {
 		logger.Info("worker using deterministic extractor")
-		return memory.NewContextualExtractor(memory.NewDeterministicExtractor(), store)
+		return memory.NewContextualExtractor(memory.NewDeterministicExtractor(), store).WithEmbedder(embedder)
 	}
 	logger.Info("worker using provider extractor", "base_url", providerCfg.BaseURL, "model", providerCfg.Model, "strict", providerCfg.Strict)
 	inner := memory.NewProviderExtractor(providerCfg, nil)
-	return memory.NewContextualExtractor(inner, store)
+	return memory.NewContextualExtractor(inner, store).WithEmbedder(embedder)
 }
 
 func runLoop(processor *jobs.Processor, interval time.Duration, concurrency int, logger *slog.Logger) {

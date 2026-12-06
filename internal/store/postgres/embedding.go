@@ -31,49 +31,81 @@ func (s *Store) WriteEmbedding(ctx context.Context, rec embedding.Record) error 
 		dims = len(floats)
 	}
 	now := time.Now().UTC()
-	_, err := s.pool.Exec(ctx, `
-INSERT INTO memory_embeddings (
-    memory_id, tenant_id, subject_id, embedding, updated_at,
-    embedding_provider, embedding_model, embedding_dimensions, embedding_version
-)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-ON CONFLICT (memory_id) DO UPDATE
-SET embedding = EXCLUDED.embedding,
-    updated_at = EXCLUDED.updated_at,
-    embedding_provider = EXCLUDED.embedding_provider,
-    embedding_model = EXCLUDED.embedding_model,
-    embedding_dimensions = EXCLUDED.embedding_dimensions,
-    embedding_version = EXCLUDED.embedding_version
-`, rec.MemoryID, rec.TenantID, rec.SubjectID, floats, now, rec.Provider, rec.Model, dims, rec.Version)
+	ready, err := s.vectorANNReady(ctx)
 	if err != nil {
+		ready = false
+	}
+
+	// Single-statement CTE upserts memory_embeddings (including embedding_vec_768
+	// when pgvector is ready) and updates memory_records.embedding in one DB
+	// round-trip instead of 3 sequential queries per write.
+	if ready && len(floats) == embedding.ProviderDim {
+		_, err = s.pool.Exec(ctx, `
+WITH upsert_emb AS (
+  INSERT INTO memory_embeddings (
+      memory_id, tenant_id, subject_id, embedding, updated_at,
+      embedding_provider, embedding_model, embedding_dimensions, embedding_version,
+      embedding_vec_768
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::vector(768))
+  ON CONFLICT (memory_id) DO UPDATE
+  SET embedding = EXCLUDED.embedding,
+      updated_at = EXCLUDED.updated_at,
+      embedding_provider = EXCLUDED.embedding_provider,
+      embedding_model = EXCLUDED.embedding_model,
+      embedding_dimensions = EXCLUDED.embedding_dimensions,
+      embedding_version = EXCLUDED.embedding_version,
+      embedding_vec_768 = EXCLUDED.embedding_vec_768
+  RETURNING memory_id
+)
+UPDATE memory_records SET embedding = $4 WHERE memory_id = $1
+`, rec.MemoryID, rec.TenantID, rec.SubjectID, floats, now, rec.Provider, rec.Model, dims, rec.Version, vectorLiteral(floats))
+		return err
+	}
+
+	if ready {
+		_, err = s.pool.Exec(ctx, `
+WITH upsert_emb AS (
+  INSERT INTO memory_embeddings (
+      memory_id, tenant_id, subject_id, embedding, updated_at,
+      embedding_provider, embedding_model, embedding_dimensions, embedding_version,
+      embedding_vec_768
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL)
+  ON CONFLICT (memory_id) DO UPDATE
+  SET embedding = EXCLUDED.embedding,
+      updated_at = EXCLUDED.updated_at,
+      embedding_provider = EXCLUDED.embedding_provider,
+      embedding_model = EXCLUDED.embedding_model,
+      embedding_dimensions = EXCLUDED.embedding_dimensions,
+      embedding_version = EXCLUDED.embedding_version,
+      embedding_vec_768 = NULL
+  RETURNING memory_id
+)
+UPDATE memory_records SET embedding = $4 WHERE memory_id = $1
+`, rec.MemoryID, rec.TenantID, rec.SubjectID, floats, now, rec.Provider, rec.Model, dims, rec.Version)
 		return err
 	}
 
 	_, err = s.pool.Exec(ctx, `
-UPDATE memory_records SET embedding = $2 WHERE memory_id = $1
-`, rec.MemoryID, floats)
-	if err != nil {
-		return err
-	}
-
-	ready, err := s.vectorANNReady(ctx)
-	if err != nil || !ready {
-		return nil
-	}
-
-	if len(floats) != embedding.ProviderDim {
-		_, _ = s.pool.Exec(ctx, `
-UPDATE memory_embeddings SET embedding_vec_768 = NULL WHERE memory_id = $1
-`, rec.MemoryID)
-		return nil
-	}
-
-	_, _ = s.pool.Exec(ctx, `
-UPDATE memory_embeddings
-SET embedding_vec_768 = $2::vector(768)
-WHERE memory_id = $1
-`, rec.MemoryID, vectorLiteral(floats))
-	return nil
+WITH upsert_emb AS (
+  INSERT INTO memory_embeddings (
+      memory_id, tenant_id, subject_id, embedding, updated_at,
+      embedding_provider, embedding_model, embedding_dimensions, embedding_version
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+  ON CONFLICT (memory_id) DO UPDATE
+  SET embedding = EXCLUDED.embedding,
+      updated_at = EXCLUDED.updated_at,
+      embedding_provider = EXCLUDED.embedding_provider,
+      embedding_model = EXCLUDED.embedding_model,
+      embedding_dimensions = EXCLUDED.embedding_dimensions,
+      embedding_version = EXCLUDED.embedding_version
+  RETURNING memory_id
+)
+UPDATE memory_records SET embedding = $4 WHERE memory_id = $1
+`, rec.MemoryID, rec.TenantID, rec.SubjectID, floats, now, rec.Provider, rec.Model, dims, rec.Version)
+	return err
 }
 
 func (s *Store) LoadEmbeddings(ctx context.Context, tenantID, subjectID string) (map[string][]float32, error) {

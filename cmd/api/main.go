@@ -81,14 +81,23 @@ func main() {
 			Model:   cfg.ProviderModel,
 			Timeout: cfg.ProviderTimeout,
 		})
+	if cfg.RerankBaseURL != "" {
+		service = service.WithReranker(memory.NewHTTPReranker(memory.RerankerConfig{
+			BaseURL: cfg.RerankBaseURL,
+			APIKey:  cfg.RerankAPIKey,
+			Model:   cfg.RerankModel,
+			Timeout: cfg.RerankTimeout,
+		}, nil))
+		logger.Info("cross-encoder reranker enabled", "base_url", cfg.RerankBaseURL, "model", cfg.RerankModel)
+	}
 	if cfg.RequireANN {
 		if err := store.RequireANN(context.Background()); err != nil {
 			logger.Error("embedding ANN precondition failed", "error", err)
 			os.Exit(1)
 		}
 	}
-	keyRing := auth.ParseKeyRing(cfg.APIKeys)
-	router := api.NewRouter(service, metrics)
+	keyRing := auth.ParseKeyRing(cfg.APIKeys).WithStore(store)
+	router := api.NewRouter(service, metrics, api.WithKeyAdmin(store, cfg.AdminAPIKey))
 	router = api.APIKeyMiddleware(keyRing, cfg.RequireAPIKey)(router)
 	router = observability.TraceIDMiddleware(router)
 	router = observability.LoggingMiddleware(logger)(router)

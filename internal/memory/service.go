@@ -65,6 +65,7 @@ type Service struct {
 	// boost stack. Opt-in for staging experiments.
 	idfRankingEnabled bool
 	hybridReader      HybridReaderConfig
+	reranker          Reranker
 }
 
 type runtimeParts interface {
@@ -179,6 +180,11 @@ func (s *Service) WithEmbedder(embedder embedding.Embedder) *Service {
 	if embedder != nil {
 		s.embedder = embedder
 	}
+	return s
+}
+
+func (s *Service) WithReranker(reranker Reranker) *Service {
+	s.reranker = reranker
 	return s
 }
 
@@ -1490,6 +1496,20 @@ func (s *Service) SearchOpt(ctx context.Context, tenantID, subjectID, vertical, 
 		}
 		return ranked[i].result.Score > ranked[j].result.Score
 	})
+
+	// Optional pluggable cross-encoder reranker over top candidates.
+	if s.reranker != nil && len(ranked) > 1 {
+		if reranked := s.applyCrossEncoderRerank(ctx, query, ranked, opts.Limit); reranked {
+			trace.Reranked = true
+		}
+	}
+
+	// Optional bounded session-window provenance expansion around top hits.
+	if opts.ExpandSessionWindow || sessionWindowEnvEnabled() {
+		if added := s.expandTopSessionWindows(ctx, tenantID, subjectID, includeSuperseded, candidates, &ranked); added > 0 {
+			trace.SessionWindowAdmitted = added
+		}
+	}
 
 	// List / multi-hop: evidence-set selection (coverage-aware) instead of flat top-k.
 	limit := opts.Limit
@@ -3501,7 +3521,12 @@ func AutoSupersedePriorState(ctx context.Context, store Store, record MemoryReco
 		if err != nil {
 			continue
 		}
-		// Same predicate, different value → supersede older.
+		// Same predicate, different value → supersede older only within the
+		// same entity scope so Person B never supersedes Person A in a
+		// multi-speaker conversation under one subject_id.
+		if !sameEntityForSupersession(record, prior) {
+			continue
+		}
 		pval, _ := prior.Metadata["value_norm"].(string)
 		if pval == "" || pval == val {
 			continue
@@ -3518,6 +3543,27 @@ func AutoSupersedePriorState(ctx context.Context, store Store, record MemoryReco
 		}
 	}
 	return nil
+}
+
+// sameEntityForSupersession prevents cross-entity state corruption when
+// multiple speakers/entities share one subject_id. Two records match if their
+// entity_ids match, or their normalized subjects match, or both are unscoped.
+func sameEntityForSupersession(incoming, prior MemoryRecord) bool {
+	inID := strings.TrimSpace(entityIDOf(incoming))
+	prID := strings.TrimSpace(entityIDOf(prior))
+	if inID != "" && prID != "" {
+		return inID == prID
+	}
+	inSubj := NormalizeEntityLabel(entitySubjectOf(incoming))
+	prSubj := NormalizeEntityLabel(entitySubjectOf(prior))
+	if inSubj != "" && prSubj != "" {
+		return inSubj == prSubj
+	}
+	// One record is entity-scoped and the other is unscoped: do not cross-supersede.
+	if (inID != "" || inSubj != "") != (prID != "" || prSubj != "") {
+		return false
+	}
+	return true
 }
 
 func supersedesMemoryIDFromMetadata(metadata map[string]any) string {

@@ -84,6 +84,7 @@ func (p *Processor) ProcessNext(ctx context.Context) (bool, error) {
 	}
 
 	mode := memory.WriteMutationModeOf(job.Request)
+	persistItems := make([]memory.ExtractedMemory, 0, len(extracted))
 	for _, item := range extracted {
 		p.metrics.RecordExtraction()
 		if memory.MemoryEventOf(item) == memory.MemoryEventDelete {
@@ -95,6 +96,30 @@ func (p *Processor) ProcessNext(ctx context.Context) (bool, error) {
 		if !memory.PrepareExtractedForPersist(&item, mode) {
 			continue
 		}
+		persistItems = append(persistItems, item)
+	}
+
+	// Batch-embed all extracted memories for this job in one provider HTTP call
+	// instead of N sequential embedding requests.
+	var batchVecs [][]float32
+	if len(persistItems) > 1 {
+		texts := make([]string, len(persistItems))
+		for i, item := range persistItems {
+			texts[i] = item.Content
+		}
+		embedder := p.embedder
+		if embedder == nil {
+			embedder = embedding.Default()
+		}
+		vecs, err := embedding.EmbedBatch(ctx, embedder, texts)
+		if err != nil {
+			_ = p.failJob(ctx, job, err.Error())
+			return true, err
+		}
+		batchVecs = vecs
+	}
+
+	for idx, item := range persistItems {
 		record, err := memory.BuildMemoryRecord(p.id("mem"), p.now(), job.Request, item, p.packs)
 		if err != nil {
 			_ = p.failJob(ctx, job, err.Error())
@@ -105,9 +130,15 @@ func (p *Processor) ProcessNext(ctx context.Context) (bool, error) {
 			_ = p.failJob(ctx, job, err.Error())
 			return true, err
 		}
-		if err := p.persistEmbedding(ctx, upserted.Record); err != nil {
-			_ = p.failJob(ctx, job, err.Error())
-			return true, err
+		var embErr error
+		if idx < len(batchVecs) && len(batchVecs[idx]) > 0 {
+			embErr = p.persistEmbeddingValues(ctx, upserted.Record, batchVecs[idx])
+		} else {
+			embErr = p.persistEmbedding(ctx, upserted.Record)
+		}
+		if embErr != nil {
+			_ = p.failJob(ctx, job, embErr.Error())
+			return true, embErr
 		}
 		p.persistEntityLinks(ctx, upserted.Record)
 		p.persistEvidenceAndEvents(ctx, upserted.Record)
@@ -250,8 +281,16 @@ func (p *Processor) persistEmbedding(ctx context.Context, record memory.MemoryRe
 	if err != nil {
 		return err
 	}
+	return p.persistEmbeddingValues(ctx, record, values)
+}
+
+func (p *Processor) persistEmbeddingValues(ctx context.Context, record memory.MemoryRecord, values []float32) error {
 	if len(values) == 0 {
 		return nil
+	}
+	embedder := p.embedder
+	if embedder == nil {
+		embedder = embedding.Default()
 	}
 	rec := embedding.RecordFromEmbedder(embedder, record.MemoryID, record.TenantID, record.SubjectID, values)
 	if writer, ok := p.store.(interface {
