@@ -648,3 +648,86 @@ func TestServiceClockAdvances(t *testing.T) {
 		t.Fatalf("service clock is frozen: %v then %v", first, second)
 	}
 }
+
+func TestEnrichRelativeEventTimePrecisionMatchesPhrase(t *testing.T) {
+	// Wednesday 13 September 2023.
+	at := time.Date(2023, 9, 13, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name     string
+		in       string
+		contains []string
+		absent   []string
+	}{
+		{
+			name:     "last weekend is the real weekend, not seven days back",
+			in:       "Ana: we went biking last weekend",
+			contains: []string{"9 September 2023", "10 September 2023", "the weekend before 13 September 2023"},
+			absent:   []string{"6 September 2023", "the week before"},
+		},
+		{
+			name:     "next weekend is not next week",
+			in:       "Ana: we are camping next weekend",
+			contains: []string{"16 September 2023", "17 September 2023", "the weekend after 13 September 2023"},
+			absent:   []string{"20 September 2023", "the week after"},
+		},
+		{
+			name:     "last week is a span",
+			in:       "Ana: I joined a gym last week",
+			contains: []string{"around 6 September 2023", "the week before 13 September 2023"},
+			absent:   []string{"(6 September 2023"},
+		},
+		{
+			name:     "two weeks ago is not the week before",
+			in:       "Ana: I started two weeks ago",
+			contains: []string{"around 30 August 2023", "two weeks before 13 September 2023"},
+			absent:   []string{"the week before"},
+		},
+		{
+			name:     "a few days ago is approximate",
+			in:       "Ana: I saw her a few days ago",
+			contains: []string{"around 10 September 2023", "a few days before 13 September 2023"},
+			absent:   []string{"(10 September 2023"},
+		},
+		{
+			name:     "last month names the month",
+			in:       "Ana: I moved last month",
+			contains: []string{"(August 2023", "the month before 13 September 2023"},
+			absent:   []string{"13 August 2023"},
+		},
+		{
+			name:     "last year names the year",
+			in:       "Ana: I graduated last year",
+			contains: []string{"(2022", "the year before 13 September 2023"},
+			absent:   []string{"13 September 2022"},
+		},
+		{
+			name:     "yesterday stays an exact day",
+			in:       "Ana: I ran a race yesterday",
+			contains: []string{"(12 September 2023", "the day before 13 September 2023"},
+			absent:   []string{"around"},
+		},
+		{
+			name:     "a named weekday stays an exact day",
+			in:       "Ana: I had the interview last Friday",
+			contains: []string{"(8 September 2023", "the Friday before 13 September 2023"},
+			absent:   []string{"around"},
+		},
+	}
+	for _, c := range cases {
+		got := EnrichRelativeEventTime(c.in, at)
+		for _, want := range c.contains {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: %q should contain %q", c.name, got, want)
+			}
+		}
+		for _, bad := range c.absent {
+			if strings.Contains(got, bad) {
+				t.Errorf("%s: %q should not contain %q", c.name, got, bad)
+			}
+		}
+	}
+	// An absolute date already in the text is left alone.
+	if got := EnrichRelativeEventTime("Ana moved in August 2023, last month", at); strings.Contains(got, "(") {
+		t.Errorf("should not annotate when the resolved month is already stated: %q", got)
+	}
+}

@@ -86,7 +86,7 @@ Each memory line is "[id] (date) text". The date is when the memory was recorded
 How to read them:
 1. Read every line before answering. The line that answers the question is often far down the list, and an answer can be spread over several lines.
 2. Check who each line is about. Do not give one person's fact as another person's answer.
-3. Resolve relative time against the date of the line it appears in. "Yesterday" in a line dated 8 May 2023 means 7 May 2023; "last year" means 2022. Give dates as absolute dates. Never use today's date.
+3. Resolve relative time against the date of the line it appears in, and keep the precision of the phrase. "Yesterday" in a line dated 8 May 2023 is 7 May 2023. "Last week" is a span: answer "the week before 8 May 2023", not an invented day. "Last month" is April 2023; "last year" is 2022. A line may already carry a resolved date in brackets; "around" in it means the day is approximate. Never use today's date.
 4. When several lines describe the same kind of event on different dates, list them with their dates and pick the one the question asks about.
 5. For a list or a count, collect every distinct item from every line, then count the collected items.
 6. Prefer the most specific supported detail: a name, a title, a number, a place.
