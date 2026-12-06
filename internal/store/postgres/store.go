@@ -117,6 +117,48 @@ func scanMemoryRow(row pgx.Row) (memory.MemoryRecord, error) {
 	if err != nil {
 		return memory.MemoryRecord{}, err
 	}
+	return hydrateMemoryRecord(record, rawExplain, rawMetadata, correctedAt, observedAt, supersededAt), nil
+}
+
+func scanMemoryRowWithRank(row pgx.Row) (memory.MemoryRecord, float64, error) {
+	var record memory.MemoryRecord
+	var rawExplain, rawMetadata []byte
+	var correctedAt, observedAt, supersededAt *time.Time
+	var rank float64
+	err := row.Scan(
+		&record.MemoryID,
+		&record.TenantID,
+		&record.SubjectID,
+		&record.Kind,
+		&record.Content,
+		&record.SourceText,
+		&record.SourceType,
+		&record.DedupeKey,
+		&record.Status,
+		&record.Confidence,
+		&record.ExtractionVersion,
+		&rawExplain,
+		&record.CreatedAt,
+		&record.UpdatedAt,
+		&correctedAt,
+		&record.Vertical,
+		&record.Primitive,
+		&record.Label,
+		&record.Scope,
+		&rawMetadata,
+		&record.LifecycleState,
+		&observedAt,
+		&record.SupersedesID,
+		&supersededAt,
+		&rank,
+	)
+	if err != nil {
+		return memory.MemoryRecord{}, 0, err
+	}
+	return hydrateMemoryRecord(record, rawExplain, rawMetadata, correctedAt, observedAt, supersededAt), rank, nil
+}
+
+func hydrateMemoryRecord(record memory.MemoryRecord, rawExplain, rawMetadata []byte, correctedAt, observedAt, supersededAt *time.Time) memory.MemoryRecord {
 	record.Explain = decodeExplain(rawExplain)
 	record.Metadata = decodeMetadata(rawMetadata)
 	record.CorrectedAt = correctedAt
@@ -128,7 +170,7 @@ func scanMemoryRow(row pgx.Row) (memory.MemoryRecord, error) {
 	if record.LifecycleState == "" {
 		record.LifecycleState = memory.LifecycleActive
 	}
-	return record, nil
+	return record
 }
 
 func (s *Store) UpsertMemory(ctx context.Context, record memory.MemoryRecord) (memory.StoreUpsertResult, error) {
@@ -414,20 +456,46 @@ func (s *Store) SearchMemories(ctx context.Context, tenantID, subjectID string, 
 	return recs, err
 }
 
+// ftsQueryFromPatterns builds a safe disjunctive OR tsquery ("tok1 | tok2")
+// from ILIKE patterns. Using OR instead of plainto_tsquery (all-terms AND)
+// avoids empty FTS hits on multi-word natural-language questions while letting
+// ts_rank_cd rank multi-term matches highest.
 func ftsQueryFromPatterns(patterns []string) string {
 	terms := make([]string, 0, len(patterns))
+	seen := make(map[string]struct{}, len(patterns))
 	for _, p := range patterns {
-		t := strings.Trim(p, "% ")
-		t = strings.ReplaceAll(t, "'", "")
-		if len(t) < 2 {
+		raw := strings.ToLower(strings.Trim(p, "% "))
+		if raw == "" {
 			continue
 		}
-		terms = append(terms, t)
+		var buf strings.Builder
+		flush := func() {
+			if buf.Len() >= 2 {
+				tok := buf.String()
+				if _, ok := seen[tok]; !ok && len(terms) < 24 {
+					seen[tok] = struct{}{}
+					terms = append(terms, tok)
+				}
+			}
+			buf.Reset()
+		}
+		for i := 0; i < len(raw); i++ {
+			c := raw[i]
+			if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+				buf.WriteByte(c)
+			} else {
+				flush()
+			}
+		}
+		flush()
+		if len(terms) >= 24 {
+			break
+		}
 	}
 	if len(terms) == 0 {
 		return ""
 	}
-	return strings.Join(terms, " ")
+	return strings.Join(terms, " | ")
 }
 
 func (s *Store) searchMemoriesFTS(ctx context.Context, tenantID, subjectID, query string, limit int, includeSuperseded bool) ([]memory.MemoryRecord, error) {
@@ -436,6 +504,8 @@ func (s *Store) searchMemoriesFTS(ctx context.Context, tenantID, subjectID, quer
 }
 
 // SearchMemoriesRanked returns memories plus normalized FTS ranks when available.
+// Returns nil ranks on ILIKE fallback so callers fall back to token coverage
+// instead of zeroing the lexical channel.
 func (s *Store) SearchMemoriesRanked(ctx context.Context, tenantID, subjectID string, patterns []string, limit int, includeSuperseded bool) ([]memory.MemoryRecord, map[string]float64, error) {
 	if limit <= 0 {
 		limit = 100
@@ -447,13 +517,15 @@ func (s *Store) SearchMemoriesRanked(ctx context.Context, tenantID, subjectID st
 		}
 	}
 	recs, err := s.searchMemoriesILIKE(ctx, tenantID, subjectID, patterns, limit, includeSuperseded)
-	return recs, map[string]float64{}, err
+	return recs, nil, err
 }
 
 func (s *Store) searchMemoriesFTSRanked(ctx context.Context, tenantID, subjectID, query string, limit int, includeSuperseded bool) ([]memory.MemoryRecord, map[string]float64, error) {
 	sql := `
-SELECT memory_id, ts_rank_cd(content_tsv, plainto_tsquery('english', $4)) AS lex_rank
-FROM memory_records
+WITH q AS (SELECT to_tsquery('english', $4) AS tsq)
+SELECT ` + memoryRecordSelectCols + `,
+       ts_rank_cd(content_tsv, q.tsq, 1) AS lex_rank
+FROM memory_records, q
 WHERE tenant_id = $1 AND subject_id = $2 AND status = $3
   AND lifecycle_state NOT IN ('archived', 'suppressed'`
 	if !includeSuperseded {
@@ -461,7 +533,8 @@ WHERE tenant_id = $1 AND subject_id = $2 AND status = $3
 	}
 	sql += `)
   AND content_tsv IS NOT NULL
-  AND content_tsv @@ plainto_tsquery('english', $4)
+  AND q.tsq <> ''::tsquery
+  AND content_tsv @@ q.tsq
 ORDER BY lex_rank DESC, updated_at DESC
 LIMIT $5`
 	rows, err := s.pool.Query(ctx, sql, tenantID, subjectID, memory.StatusActive, query, limit)
@@ -469,38 +542,33 @@ LIMIT $5`
 		return nil, nil, err
 	}
 	defer rows.Close()
-	type hit struct {
-		id   string
-		rank float64
-	}
-	hits := make([]hit, 0, limit)
+	out := make([]memory.MemoryRecord, 0, limit)
+	rawRanks := make([]float64, 0, limit)
 	var maxRank float64
 	for rows.Next() {
-		var h hit
-		if err := rows.Scan(&h.id, &h.rank); err != nil {
+		rec, rank, err := scanMemoryRowWithRank(rows)
+		if err != nil {
 			return nil, nil, err
 		}
-		hits = append(hits, h)
-		if h.rank > maxRank {
-			maxRank = h.rank
+		out = append(out, rec)
+		rawRanks = append(rawRanks, rank)
+		if rank > maxRank {
+			maxRank = rank
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	out := make([]memory.MemoryRecord, 0, len(hits))
-	ranks := make(map[string]float64, len(hits))
-	for _, h := range hits {
-		rec, err := s.GetMemory(ctx, tenantID, subjectID, h.id)
-		if err != nil {
-			continue
-		}
-		out = append(out, rec)
-		norm := h.rank
+	if len(out) == 0 {
+		return nil, nil, nil
+	}
+	ranks := make(map[string]float64, len(out))
+	for i, rec := range out {
+		norm := rawRanks[i]
 		if maxRank > 0 {
-			norm = h.rank / maxRank
+			norm = rawRanks[i] / maxRank
 		}
-		ranks[h.id] = norm
+		ranks[rec.MemoryID] = norm
 	}
 	return out, ranks, nil
 }
@@ -560,6 +628,31 @@ WHERE tenant_id = $1 AND subject_id = $2 AND memory_id = $3
 		return memory.MemoryRecord{}, err
 	}
 	return record, nil
+}
+
+// GetMemoriesByIDs fetches a batch of memories in a single SQL round-trip.
+func (s *Store) GetMemoriesByIDs(ctx context.Context, tenantID, subjectID string, ids []string) (map[string]memory.MemoryRecord, error) {
+	if len(ids) == 0 {
+		return map[string]memory.MemoryRecord{}, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT `+memoryRecordSelectCols+`
+FROM memory_records
+WHERE tenant_id = $1 AND subject_id = $2 AND memory_id = ANY($3)
+`, tenantID, subjectID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]memory.MemoryRecord, len(ids))
+	for rows.Next() {
+		rec, err := scanMemoryRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[rec.MemoryID] = rec
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) MarkSuperseded(ctx context.Context, tenantID, subjectID, memoryID string) error {

@@ -584,5 +584,59 @@ class StratifiedLocomoTests(unittest.TestCase):
             sanitize_runtime({"oops": "sk-live-not-a-real-key"})
 
 
+class Phase1HarnessParityTests(unittest.TestCase):
+    def test_brainy_backend_recall_passes_limit_param(self) -> None:
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import json
+        import threading
+        from urllib.parse import parse_qs, urlparse
+        from public.backends.brainy import BrainyBackend
+
+        seen: list[dict[str, list[str]]] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                parsed = urlparse(self.path)
+                seen.append(parse_qs(parsed.query))
+                body = json.dumps({"results": [{"memory_id": "m1", "content": "fact", "score": 0.9}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            host, port = server.server_address
+            backend = BrainyBackend(f"http://{host}:{port}", tenant_prefix="p1")
+            results, _ = backend.recall("u1", "hobbies", top_k=200)
+            self.assertEqual(len(results), 1)
+            self.assertEqual(seen[0].get("limit"), ["200"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_pack_memories_respects_item_and_char_budgets_past_40(self) -> None:
+        from public.judge import _pack_memories_for_context
+
+        memories = [
+            {"content": f"Memory fact number {i} about gardening.", "observed_at": "2024-05-01"}
+            for i in range(120)
+        ]
+        packed = _pack_memories_for_context(memories, max_items=200, max_chars=24000)
+        self.assertEqual(len(packed), 120)
+        self.assertIn("Memory fact number 119", packed[-1])
+        self.assertIn("[event_time=2024-05-01]", packed[0])
+
+        capped = _pack_memories_for_context(memories, max_items=200, max_chars=600)
+        self.assertGreater(len(capped), 5)
+        self.assertLess(len(capped), 40)
+        self.assertLessEqual(len("\n".join(capped)), 600)
+
+
 if __name__ == "__main__":
     unittest.main()

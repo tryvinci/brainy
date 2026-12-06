@@ -451,7 +451,7 @@ func (s *Service) SearchOpt(ctx context.Context, tenantID, subjectID, vertical, 
 	go func() {
 		defer wg.Done()
 		queryVector, _ := s.embed(ctx, query)
-		embedScores = s.embeddingScores(ctx, tenantID, subjectID, queryVector)
+		embedScores = s.embeddingScores(ctx, tenantID, subjectID, queryVector, overfetch)
 	}()
 	wg.Wait()
 	if lexErr != nil {
@@ -481,25 +481,6 @@ func (s *Service) SearchOpt(ctx context.Context, tenantID, subjectID, vertical, 
 		allMemories = listed
 		trace.ListedSubject = true
 	}
-	// Dense admit: fetch only high-similarity IDs via GetMemory when no corpus.
-	if len(embedScores) > 0 && len(allMemories) == 0 {
-		for memID, score := range embedScores {
-			if score < 0.15 {
-				continue
-			}
-			rec, err := s.store.GetMemory(ctx, tenantID, subjectID, memID)
-			if err != nil || (rec.Status != "" && rec.Status != StatusActive) {
-				continue
-			}
-			if !includeSuperseded && !IsLifecycleSearchVisible(rec.LifecycleState) {
-				continue
-			}
-			allMemories = append(allMemories, rec)
-			if len(allMemories) >= 48 {
-				break
-			}
-		}
-	}
 
 	if len(memories) < 10 && hasResponseKeyword(queryTokens) {
 		preferenceIDs := make(map[string]struct{})
@@ -522,14 +503,56 @@ func (s *Service) SearchOpt(ctx context.Context, tenantID, subjectID, vertical, 
 	if looksYearStartQuery(query) {
 		s.admitYearStartDurationMemories(ctx, tenantID, subjectID, includeSuperseded, candidates, query)
 	}
+	byID := indexMemoriesByID(allMemories)
+	// Dense admit: always admit top dense hits (sorted by descending score,
+	// capped at overfetch) regardless of whether needCorpus preloaded the 400
+	// most recent rows, fetching missing IDs in one batch query.
 	denseAdmitted := 0
 	if len(embedScores) > 0 {
-		for _, record := range allMemories {
-			if score := embedScores[record.MemoryID]; score >= 0.15 {
-				if _, ok := candidates[record.MemoryID]; !ok {
-					candidates[record.MemoryID] = record
-					denseAdmitted++
-				}
+		type denseHit struct {
+			id    string
+			score float64
+		}
+		hits := make([]denseHit, 0, len(embedScores))
+		for memID, score := range embedScores {
+			if score < 0.15 {
+				continue
+			}
+			if _, ok := candidates[memID]; ok {
+				continue
+			}
+			hits = append(hits, denseHit{id: memID, score: score})
+		}
+		sort.Slice(hits, func(i, j int) bool {
+			if hits[i].score == hits[j].score {
+				return hits[i].id < hits[j].id
+			}
+			return hits[i].score > hits[j].score
+		})
+		denseCap := overfetch
+		if denseCap < 48 {
+			denseCap = 48
+		}
+		if len(hits) > denseCap {
+			hits = hits[:denseCap]
+		}
+		missingIDs := make([]string, 0, len(hits))
+		for _, h := range hits {
+			if _, ok := byID[h.id]; !ok {
+				missingIDs = append(missingIDs, h.id)
+			}
+		}
+		fetched := s.fetchMemoriesByIDs(ctx, tenantID, subjectID, missingIDs)
+		for _, h := range hits {
+			record, ok := byID[h.id]
+			if !ok {
+				record, ok = fetched[h.id]
+			}
+			if !ok {
+				continue
+			}
+			if admitRecord(candidates, record, includeSuperseded) {
+				denseAdmitted++
 			}
 		}
 	}
@@ -539,26 +562,44 @@ func (s *Service) SearchOpt(ctx context.Context, tenantID, subjectID, vertical, 
 	// they lack surface-verb overlap (multi-hop attribute recall).
 	hubBoosts := s.entityHubBoostMap(ctx, tenantID, subjectID, query)
 	if len(hubBoosts) > 0 {
-		byID := indexMemoriesByID(allMemories)
-		admitted := 0
-		for memID := range hubBoosts {
+		type hubHit struct {
+			id    string
+			boost float64
+		}
+		hits := make([]hubHit, 0, len(hubBoosts))
+		for memID, boost := range hubBoosts {
 			if _, ok := candidates[memID]; ok {
 				continue
 			}
-			var record MemoryRecord
-			var ok bool
-			if record, ok = byID[memID]; !ok {
-				fetched, err := s.store.GetMemory(ctx, tenantID, subjectID, memID)
-				if err != nil {
-					continue
-				}
-				record = fetched
+			hits = append(hits, hubHit{id: memID, boost: boost})
+		}
+		sort.Slice(hits, func(i, j int) bool {
+			if hits[i].boost == hits[j].boost {
+				return hits[i].id < hits[j].id
+			}
+			return hits[i].boost > hits[j].boost
+		})
+		if len(hits) > 24 {
+			hits = hits[:24]
+		}
+		missingIDs := make([]string, 0, len(hits))
+		for _, h := range hits {
+			if _, ok := byID[h.id]; !ok {
+				missingIDs = append(missingIDs, h.id)
+			}
+		}
+		fetched := s.fetchMemoriesByIDs(ctx, tenantID, subjectID, missingIDs)
+		admitted := 0
+		for _, h := range hits {
+			record, ok := byID[h.id]
+			if !ok {
+				record, ok = fetched[h.id]
+			}
+			if !ok {
+				continue
 			}
 			if admitRecord(candidates, record, includeSuperseded) {
 				admitted++
-			}
-			if admitted >= 24 {
-				break
 			}
 		}
 		trace.EntityHubAdmitted = admitted
@@ -581,20 +622,27 @@ func (s *Service) SearchOpt(ctx context.Context, tenantID, subjectID, vertical, 
 			if pred := predicateFromListQuery(queryTokens); pred != "" {
 				ids, err := indexer.ListAtomMemoryIDs(ctx, tenantID, subjectID, pred, "", 40)
 				if err == nil && len(ids) > 0 {
-					byID := indexMemoriesByID(allMemories)
+					missingIDs := make([]string, 0, len(ids))
+					for _, id := range ids {
+						if _, ok := candidates[id]; ok {
+							continue
+						}
+						if _, ok := byID[id]; !ok {
+							missingIDs = append(missingIDs, id)
+						}
+					}
+					fetched := s.fetchMemoriesByIDs(ctx, tenantID, subjectID, missingIDs)
 					atomAdmitted := 0
 					for _, id := range ids {
 						if _, ok := candidates[id]; ok {
 							continue
 						}
-						var record MemoryRecord
-						var ok bool
-						if record, ok = byID[id]; !ok {
-							fetched, err := s.store.GetMemory(ctx, tenantID, subjectID, id)
-							if err != nil {
-								continue
-							}
-							record = fetched
+						record, ok := byID[id]
+						if !ok {
+							record, ok = fetched[id]
+						}
+						if !ok {
+							continue
 						}
 						if admitRecord(candidates, record, includeSuperseded) {
 							atomAdmitted++
@@ -1314,10 +1362,11 @@ func (s *Service) SearchOpt(ctx context.Context, tenantID, subjectID, vertical, 
 			hub = hubBoosts[record.MemoryID]
 		}
 		if fusionV2 {
-			// Prefer real FTS rank when the ranked searcher returned lexRanks.
-			// Do not pretend token coverage is BM25 when FTS ranks exist.
+			// Prefer real FTS rank when the ranked searcher returned non-empty lexRanks.
+			// On ILIKE fallback (nil/empty lexRanks), use token coverage so bm25 is
+			// not silently zeroed out.
 			bm25 := 0.0
-			if lexRanks != nil {
+			if len(lexRanks) > 0 {
 				if r, ok := lexRanks[record.MemoryID]; ok {
 					bm25 = r
 				}
@@ -1952,6 +2001,27 @@ func indexMemoriesByID(records []MemoryRecord) map[string]MemoryRecord {
 	out := make(map[string]MemoryRecord, len(records))
 	for _, r := range records {
 		out[r.MemoryID] = r
+	}
+	return out
+}
+
+func (s *Service) fetchMemoriesByIDs(ctx context.Context, tenantID, subjectID string, ids []string) map[string]MemoryRecord {
+	if len(ids) == 0 || s == nil || s.store == nil {
+		return nil
+	}
+	if batch, ok := s.store.(BatchMemoryGetter); ok {
+		if got, err := batch.GetMemoriesByIDs(ctx, tenantID, subjectID, ids); err == nil {
+			return got
+		}
+	}
+	out := make(map[string]MemoryRecord, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if rec, err := s.store.GetMemory(ctx, tenantID, subjectID, id); err == nil {
+			out[id] = rec
+		}
 	}
 	return out
 }
