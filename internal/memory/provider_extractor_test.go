@@ -156,7 +156,9 @@ func TestProviderExtractorMergesBaselineEpisodes(t *testing.T) {
 		if m.Explain["rule"] == "provider_extract" {
 			sawProvider = true
 		}
-		if m.Explain["rule"] == "dated_event" || m.Explain["rule"] == "conversation_episode" {
+		// The baseline tier is the verbatim turn when a provider is configured
+		// (turn mode) and the sentence baseline otherwise.
+		if m.Explain["rule"] == "dated_event" || m.Explain["rule"] == "conversation_episode" || m.Explain["rule"] == turnEpisodeRule {
 			sawBaseline = true
 		}
 	}

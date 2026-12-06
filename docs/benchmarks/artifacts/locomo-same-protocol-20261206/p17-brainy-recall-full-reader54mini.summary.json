@@ -1,0 +1,83 @@
+{
+  "metadata": {
+    "run_id": "p17-brainy-recall-full-reader54mini",
+    "protocol": "mem0-published-locomo",
+    "system": "brainy",
+    "lane": "product-recall",
+    "answerer_model": "product reader (server-side)",
+    "judge_model": "gpt-5.1@https://api.openai.com/v1",
+    "reasoning_effort": "",
+    "top_k": 60,
+    "n": 1540,
+    "expected_n": 1540,
+    "errors": 0,
+    "sample": "all scored questions, categories 1-4",
+    "dataset_url": "https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json",
+    "dataset_sha256": "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4",
+    "commit": "8629b85fb8141ae5897bde9eb564bea926eb1538",
+    "tenant_prefix": "s0-p17",
+    "mem0_namespace": "",
+    "search_mode": "hybrid",
+    "timestamp": "2026-12-06T18:40:12Z"
+  },
+  "judge_mem0_published": {
+    "correct": 1346,
+    "total": 1540,
+    "by_group": {
+      "multi-hop": {
+        "correct": 248,
+        "total": 282,
+        "accuracy": 0.8794
+      },
+      "open-domain": {
+        "correct": 57,
+        "total": 96,
+        "accuracy": 0.5938
+      },
+      "single-hop": {
+        "correct": 767,
+        "total": 841,
+        "accuracy": 0.912
+      },
+      "temporal": {
+        "correct": 274,
+        "total": 321,
+        "accuracy": 0.8536
+      }
+    },
+    "accuracy": 0.874
+  },
+  "judge_strict": {
+    "correct": 1145,
+    "total": 1540,
+    "by_group": {
+      "multi-hop": {
+        "correct": 139,
+        "total": 282,
+        "accuracy": 0.4929
+      },
+      "open-domain": {
+        "correct": 49,
+        "total": 96,
+        "accuracy": 0.5104
+      },
+      "single-hop": {
+        "correct": 704,
+        "total": 841,
+        "accuracy": 0.8371
+      },
+      "temporal": {
+        "correct": 253,
+        "total": 321,
+        "accuracy": 0.7882
+      }
+    },
+    "accuracy": 0.7435
+  },
+  "latency": {
+    "p50": 2702.2,
+    "p95": 5415.1,
+    "mean_context_chars": 9451,
+    "mean_results": 60
+  }
+}

@@ -114,6 +114,10 @@ func formatHybridMemoryLines(pkt EvidencePacket) []string {
 }
 
 func formatHybridMemoryLinesForQuery(query string, pkt EvidencePacket) []string {
+	return formatHybridMemoryLinesForQueryLimit(query, pkt, hybridMemoryLineLimit)
+}
+
+func formatHybridMemoryLinesForQueryLimit(query string, pkt EvidencePacket, lineLimit int) []string {
 	lines := make([]string, 0, len(pkt.Items)+len(pkt.Contents)+8)
 	seen := map[string]struct{}{}
 	var hops []HopResult
@@ -237,12 +241,16 @@ func formatHybridMemoryLinesForQuery(query string, pkt EvidencePacket) []string 
 	if pkt.TemporalAnswer != "" {
 		add(pkt.TemporalAnswer, "")
 	}
-	return prioritizeHybridMemoryLines(query, hops, lines)
+	return prioritizeHybridMemoryLinesWithLimit(query, hops, lines, lineLimit)
 }
 
 // hybridMemoryLineLimit caps the hybrid prompt so activity dumps cannot
 // crowd leftover-covering facts or leak chain-of-thought as the answer.
 const hybridMemoryLineLimit = 28
+
+// hybridExpandedLineLimit is used when the caller explicitly requests
+// synthesis="llm" with a generous token budget (>=4000 tokens).
+const hybridExpandedLineLimit = 64
 
 // hybridCoverLineLimit keeps leftover-token matches from filling the cap
 // with generic "countries he wants to visit" lines and dropping the specific
@@ -250,8 +258,15 @@ const hybridMemoryLineLimit = 28
 const hybridCoverLineLimit = 12
 
 func prioritizeHybridMemoryLines(query string, hops []HopResult, lines []string) []string {
+	return prioritizeHybridMemoryLinesWithLimit(query, hops, lines, hybridMemoryLineLimit)
+}
+
+func prioritizeHybridMemoryLinesWithLimit(query string, hops []HopResult, lines []string, lineLimit int) []string {
 	if len(lines) == 0 {
 		return lines
+	}
+	if lineLimit <= 0 {
+		lineLimit = hybridMemoryLineLimit
 	}
 	coverToks := leftoverNonEntityQueryTokens(query, hops)
 	head := make([]string, 0, 8)
@@ -284,10 +299,10 @@ func prioritizeHybridMemoryLines(query string, hops []HopResult, lines []string)
 		kept := cover[:hybridCoverLineLimit]
 		cover = ensureLeftoverTokenCover(kept, cover, coverToks)
 	}
-	out := make([]string, 0, hybridMemoryLineLimit)
+	out := make([]string, 0, lineLimit)
 	appendCap := func(src []string) {
 		for _, line := range src {
-			if len(out) >= hybridMemoryLineLimit {
+			if len(out) >= lineLimit {
 				return
 			}
 			out = append(out, line)
@@ -593,18 +608,34 @@ func preferredHopSlotDisplay(query string, hops []HopResult, h HopResult) string
 }
 
 func (s *Service) synthesizeHybridAnswer(ctx context.Context, query string, plan QueryPlan, pkt EvidencePacket) hybridReaderResult {
+	return s.synthesizeHybridAnswerWithMode(ctx, query, plan, pkt, "", 0)
+}
+
+func (s *Service) synthesizeHybridAnswerWithMode(ctx context.Context, query string, plan QueryPlan, pkt EvidencePacket, synthesisMode string, budgetTokens int) hybridReaderResult {
+	mode := strings.ToLower(strings.TrimSpace(synthesisMode))
+	if mode == "structured" {
+		return hybridReaderResult{Reason: "synthesis_structured"}
+	}
 	cfg := s.resolveHybridReaderConfig()
-	if !hybridReaderEnabled() {
+	if mode != "llm" && mode != "auto" && !hybridReaderEnabled() {
 		return hybridReaderResult{Reason: "recall_llm_disabled"}
 	}
 	if !cfg.Configured() {
 		return hybridReaderResult{Reason: "reader_unconfigured"}
 	}
-	if ok, reason := shouldAttemptHybrid(query, plan, pkt); !ok {
-		return hybridReaderResult{Reason: reason}
+	if mode != "llm" {
+		if ok, reason := shouldAttemptHybrid(query, plan, pkt); !ok {
+			return hybridReaderResult{Reason: reason}
+		}
+	} else if len(pkt.Items) == 0 && len(pkt.Contents) == 0 {
+		return hybridReaderResult{Reason: "empty_packet"}
 	}
 
-	lines := formatHybridMemoryLinesForQuery(query, pkt)
+	lineLimit := hybridMemoryLineLimit
+	if (mode == "llm" || mode == "auto") && budgetTokens >= 4000 {
+		lineLimit = hybridExpandedLineLimit
+	}
+	lines := formatHybridMemoryLinesForQueryLimit(query, pkt, lineLimit)
 	if len(lines) == 0 {
 		return hybridReaderResult{Attempted: false, Reason: "no_memory_lines"}
 	}
@@ -624,6 +655,7 @@ If Structured slots do not mention the question's distinctive terms, ignore thos
 Prefer a concrete short answer (dates, names, places, lists).
 If memories place an event on a weekday or weekend relative to a calendar date, keep that relative phrasing. Do not substitute a different calendar day.
 When several memories support different parts of the answer, combine every distinct supported item — do not stop at the first memory.
+For open-domain or hypothetical questions ("would X likely...", "what might X..."), synthesize a concise grounded answer from X's stated traits, plans, preferences, and history in the memories and cite their supporting_memory_ids; abstain only when no relevant facts exist.
 Never invent facts that are not in the memories.
 If memories truly lack the answer, set abstain=true and answer to an empty string.
 Return JSON: {"answer":"...","supporting_memory_ids":["..."],"unresolved_targets":["..."],"abstain":false}

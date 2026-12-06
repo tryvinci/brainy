@@ -89,9 +89,13 @@ systems (LoCoMo / LongMemEval / BEAM percents, sourced, n and metric labeled)
 and (2) a **same-pin** summary, outlinking to
 [docs/benchmarks/README.md](docs/benchmarks/README.md) and
 [docs/benchmarks/published-claims.md](docs/benchmarks/published-claims.md).
-Do **not** treat vendor headlines as same-pin lead/trail. Do not write SOTA /
-beats-Mem0. 1×30 is measurement. Trail axes (today: open-domain) must stay
-visible. SuperMemory Recall@k is not an LLM-judge percent.
+Do **not** treat vendor headlines as same-pin lead/trail. Owner-approved SOTA
+positioning (2026-12-07) is permitted for the full n=1540 same-protocol LoCoMo
+and OpMem pins **provided** exact counts, percentages where Brainy leads,
+paired McNemar p-values, protocol scope (`gpt-5.1` vs `gpt-5`), and trailing
+axes (today: product `/recall` `87.4%` vs `90.5%`, multi-hop `91.5%` vs `92.5%`,
+and unmeasured LongMemEval/BEAM on the new stack) remain explicitly visible.
+SuperMemory Recall@k is not an LLM-judge percent.
 
 GTM, launch narrative, and the commercial checklist stay Brainy-product copy
 (no bake-off tables). Quick Start stays how-to-run.
@@ -112,15 +116,15 @@ cycle-closeout.
 
 ## Benchmark cycle closeout (required)
 
-Every remasure, merge, or “where we landed” cycle must report **in this order**, in **both** the user-facing summary and a new dated section of [docs/research/competitive/cycle-closeout.md](docs/research/competitive/cycle-closeout.md). Scores-only is incomplete. A Brainy pin without a detailed competitor compare **in the competitive folder** is not a cycle closeout. The **README** half is (1) a labeled **published-%** table plus (2) a **same-pin** table, outlinking [docs/benchmarks/README.md](docs/benchmarks/README.md) (no SOTA; trail axes named). Evals may name competitors.
+Every remasure, merge, or “where we landed” cycle must report **in this order**, in **both** the user-facing summary and a new dated section of [docs/research/competitive/cycle-closeout.md](docs/research/competitive/cycle-closeout.md). Scores-only is incomplete. A Brainy pin without a detailed competitor compare **in the competitive folder** is not a cycle closeout. The **README** half is (1) a labeled **published-%** table plus (2) a **same-pin** table, outlinking [docs/benchmarks/README.md](docs/benchmarks/README.md) (keep trail axes and paired stats visible). Evals may name competitors.
 
 1. **Landed** — SHAs on `dev` / `main`, what product change shipped.
-2. **Own pins** — OpMem, marketing, LoCoMo 1×30 **by category** (MH / OD / temporal), LME if run. Name dips as dips. 1×30 is measurement, not qualification.
-3. **Competitor compare (detailed)** — required every cycle, **in** [cycle-closeout.md](docs/research/competitive/cycle-closeout.md). README gets published-% (sourced) plus same-pin, outlinking [docs/benchmarks/README.md](docs/benchmarks/README.md). Same-pin only for lead/trail. See [competitive/README.md](docs/research/competitive/README.md).
-   - For each trailing axis: the product mechanism and the PoR step that closes it. For each leading axis: what we must not regress.
-   - Unpublished vendors: write **no pin** unless we ran them. Published headlines are **context**, never scoreboard rows.
-4. **Why the delta** — product mechanism (compiler coverage, provenance crowding, reader). Not vibes.
-5. **Next** — follow [docs/research/sota-execution-plan.md](docs/research/sota-execution-plan.md) (S0 stratified dual-lane baseline first; then allocate S1–S5 by the failure ledger; full n=1540 only at S6). **R0–R10 substrate is merged** — do not re-queue it. OD 0/4 is a diagnostic. 11.4% to ~50% is directional; 49.8% is not a current-SHA ceiling. Do not spend a cycle on LME-500 as a quality claim. Kill list: no fusion fishing, no graph DB default, no category dictionaries, no unbounded top-k, no LoCoMo/LME-named product rules, **no new leftover-covering query-shape detectors queued from the skip-ingest 180 remaining ledger** (P53 137/180 is saturating; see [benchmax-audit-2026-08-25.md](docs/research/competitive/benchmax-audit-2026-08-25.md)), no SOTA claims without a frozen same-pin win and explicit approval. Do not treat 137/180 as n=1540, 90%, or a Mem0 same-pin. Industry on this tenant is still **62/180**; full product `/recall` is still **11.4%**.
+2. **Own pins** — OpMem, marketing, full LoCoMo n=1540 **by category** (SH / MH / temporal / OD), LME / BEAM if run. Name dips as dips.
+3. **Competitor compare (detailed)** — required every cycle, **in** [cycle-closeout.md](docs/research/competitive/cycle-closeout.md). README gets published-% (sourced) plus same-pin, outlinking [docs/benchmarks/README.md](docs/benchmarks/README.md). Same-pin only for head-to-head comparison. See [competitive/README.md](docs/research/competitive/README.md).
+   - For each trailing axis: the product mechanism and the step that closes it. For each leading axis: what we must not regress.
+   - Unpublished vendors: write **no pin** unless we ran them. Published headlines are **context**, never same-pin scoreboard rows.
+4. **Why the delta** — product mechanism (two-tier turn+fact storage, hybrid dense+BM25 fusion, date-precision resolver, reader model). Not vibes.
+5. **Next** — current live pin (2026-12-06, `8629b85`, full n=1540, Mem0's published prompts & judge, `gpt-5.1`): **91.3% (1406/1540)** search + shared answerer vs Mem0 Platform **90.5% (1393/1540)** (`+0.8 pp`, McNemar `p=0.246`; open-domain **71.9% vs 62.5%**, `+9.4 pp`, `p=0.035`; strict judge **78.8% vs 78.6%**); product `/recall` **87.4% (1346/1540)** (`gpt-5.4-mini`, 60 memories; strict **74.4%**); OpMem **13/13 (100%)** vs Mem0 Platform **9/13 (69.2%)**; Marketing vertical **17/17 (100%)**. Historical pins (`11.4%` full `/recall`, `62/180` industry, `137/180` skip-ingest) are superseded. Next work: low-k (`k=10, 30`) retrieval separation vs Mem0, `/recall` reader model/effort A/B to close the `87.4% → 91%+` gap, multi-hop strict-judge staging, LongMemEval-20 on the new stack, and multi-seed frozen runs. Kill list: no fusion fishing, no graph DB default, no category dictionaries, no unbounded top-k, no LoCoMo/LME-named product rules, no new leftover-covering query-shape detectors.
 
 ## External review
 

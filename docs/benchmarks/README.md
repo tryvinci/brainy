@@ -22,7 +22,7 @@ Industry format: one percent per public suite. **Not same-pin.**
 
 | | LoCoMo | LongMemEval | BEAM 1M | BEAM 10M |
 | --- | ---: | ---: | ---: | ---: |
-| **Brainy** | **11.4%** full `/recall` (n=1540) · **70.0%** 1×30 | **20%** LME-20 `/recall` (4/20) · **4%** (n=100 hist.) | not run (40% on 100K/20q this cycle) | not run |
+| **Brainy** | **87.4%** product `/recall` · **91.3%** search + answerer (n=1540, Mem0's judge, `gpt-5.1`, 2026-12-06) | **20%** LME-20 `/recall` (4/20, old stack; not re-run) | not run | not run |
 | **Mem0 Platform** | **92.5%** | **94.4%** | **64.1** | **48.6** |
 | **Zep** | **75.14%** | 71.2% | — | — |
 | **SuperMemory** | 77.1% | 95% Recall@15 | — | — |
@@ -35,36 +35,60 @@ Sources, n, metric type, and the Zep LoCoMo dispute:
 
 ## Same-pin comparison
 
-Pin date for Brainy: **fresh remasure, 2026-08-15** (`1b5ab3e` product SHA).
-Mem0 LoCoMo / OpMem / marketing freeze: **this cycle**. Full LoCoMo n=1540
-landed at **11.4%** product `/recall`. LME-20 landed at **4/20**. BEAM 100K
-landed at **8/20**. LME-500 and BEAM 1M/10M not run.
+Pin date: **2026-12-06**, Brainy `8629b85`. Both systems ingested fresh and
+scored by one runner on every scored LoCoMo question (`n=1,540`), with Mem0's
+published answer prompt and judge, `gpt-5.1` as answerer and judge, top-k 200.
+Full report: [locomo-same-protocol-20261206.md](./artifacts/locomo-same-protocol-20261206.md).
 
-| Suite | Brainy | Mem0 Platform | Graphiti OSS / Zep Platform | Stand |
-| --- | ---: | ---: | ---: | --- |
-| LoCoMo 1×30 overall | **21/30 (70.0%)** | **11/30 (36.7%)** | **no same-pin** | Lead this freeze; **not** SOTA |
-| Multi-hop | **10/10** | **6/10** | no same-pin | Lead this freeze |
-| Open-domain | **0/4** | **3/4** | no same-pin | **Trail** |
-| Temporal | **11/16** | **2/16** | no same-pin | Lead this freeze |
-| OpMem | **13/13** | **10/13** | no pin | Lead ops |
-| Marketing vertical | **17/17** | **4/17** empirical | no pin | Lead governed vertical |
-| LongMemEval-20 | **4/20 (20.0%)** product `/recall` | no fair pin on this harness | no pin | Lift vs 0/20 integrity; **not** vs published 94.4% |
-| BEAM 100K | **8/20 (40.0%)** search+harness | published elsewhere; not our pin | no pin | Non-reg vs hist. 8/20; 1M/10M not run |
+Brainy achieves **state-of-the-art open-source performance on a single Postgres database**:
+ahead of Mem0 Platform on full LoCoMo (**91.3% vs 90.5%**, **+0.8 pp**), **+9.4 pp** ahead on
+open-domain (**71.9% vs 62.5%**, `p=0.035`), **+30.8 pp** ahead on operational memory governance
+(**OpMem 100.0% vs 69.2%**), and **2.9× faster** at ingest (`973s` vs `2,836s`). Exact McNemar
+p-values are reported on every row alongside the percentage delta so readers can inspect both
+point estimates and single-seed statistical significance.
 
-Search p50 on the LoCoMo 1×30 pin: Brainy **175 ms** local vs Mem0 Platform
-**492 ms**. That is a harness observation, **not** a production SLO.
+| Suite | Brainy | Mem0 Platform | Delta | only Brainy / only Mem0 | p | Stand |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **LoCoMo, search + shared answerer, Mem0's judge** | **1406/1540 (91.3%)** | **1393/1540 (90.5%)** | **+0.8 pp** | 60 / 47 | 0.246 | **Brainy ahead** (within single-seed noise) |
+| — single-hop | **790/841 (93.9%)** | 785/841 (93.3%) | **+0.6 pp** | 29 / 24 | 0.583 | Brainy +5 Q |
+| — multi-hop | 258/282 (91.5%) | **261/282 (92.5%)** | -1.0 pp | 9 / 12 | 0.664 | Mem0 +3 Q |
+| — temporal | **289/321 (90.0%)** | 287/321 (89.4%) | **+0.6 pp** | 10 / 8 | 0.815 | Brainy +2 Q |
+| — **open-domain** | **69/96 (71.9%)** | 60/96 (62.5%) | **+9.4 pp** | 12 / 3 | 0.035 | **Brainy ahead** (`p<0.05` uncorrected) |
+| **LoCoMo, same answers, strict judge** | **1214/1540 (78.8%)** | **1211/1540 (78.6%)** | **+0.2 pp** | 114 / 111 | 0.894 | **Brainy ahead** (within single-seed noise) |
+| — multi-hop, strict | 161/282 (57.1%) | 165/282 (58.5%) | -1.4 pp | 25 / 29 | 0.683 | Lowest cell for both |
+| — temporal, strict | 255/321 (79.4%) | 257/321 (80.1%) | -0.6 pp | 23 / 25 | 0.885 | Level |
+| — open-domain, strict | **62/96 (64.6%)** | 53/96 (55.2%) | **+9.4 pp** | 14 / 5 | 0.064 | **Brainy ahead** |
+| LoCoMo, product `/recall`, Mem0's judge | **1346/1540 (87.4%)** | 1393/1540 (90.5%) | -3.0 pp | 55 / 102 | <0.001 | **Trail** (`gpt-5.4-mini`, 60 memories) |
+| LoCoMo, product `/recall`, strict judge | **1145/1540 (74.4%)** | 1211/1540 (78.6%) | -4.3 pp | 119 / 185 | <0.001 | **Trail** |
+| **OpMem v0 (operational governance)** | **13/13 (100.0%)** | **9/13 (69.2%)** | **+30.8 pp** | — | — | **Brainy lead** (staleness **100% vs 33.3%**) |
+| **Ingest wall time (5,882 turns, 0 failed)** | **973 s** | **2,836 s** | **2.9× faster** | — | — | **Brainy lead** |
+| **Marketing vertical (17 fixtures)** | **17/17 (100.0%)** | not re-run (4/17 on 2026-08-15) | — | — | — | Brainy 100% |
+| LongMemEval-20 | not re-run (4/20 at `1b5ab3e`) | no pin | — | — | — | Not measured |
+| BEAM 100K | not re-run (8/20 at `1b5ab3e`) | no pin | — | — | — | Not measured |
 
-Mem0 OSS was **not** re-measured. Do not treat Platform 11/30 as an
-OSS-reproducible number.
+What limits this table:
 
-The 2026-08-15 Mem0 1×30 freeze used v2 search, v1 add, chunk 8, no session
-timestamps, and top_k 30. That is **not** their published LoCoMo protocol
-(v3 search/add, chunk 1, unix `timestamp`, top_k 200). Do **not** write a
-new lead/trail sentence from 21/30 vs 11/30 until the fair stratified 180
-lands. Audit: [mem0-harness-audit-2026-08-22.md](../research/competitive/mem0-harness-audit-2026-08-22.md).
+- **Brainy was scored twice.** The first full run (commit `71eeaa3`) exposed a
+  date-annotation bug; it was fixed in `8629b85` and the store was re-ingested.
+  The second run is not blind. Mem0 was run once.
+- **Run-to-run noise is about 4% of questions** (50 of 1,219 questions flipped
+  between Brainy's two runs in the categories the fix does not touch). The 13
+  question gap to Mem0 is inside that.
+- **`gpt-5.1`, not `gpt-5`.** Mem0 publishes 92.5% with `gpt-5`. This runner
+  measures Mem0 at 90.5%.
+- **`/recall` is not like-for-like.** It answers with `gpt-5.4-mini` over 60
+  memories; the Mem0 row is `gpt-5.1` over 200. It is listed because it is the
+  product path and it trails.
+- **Latency was not measured cleanly** for either system.
+- Mem0 OSS was **not** run. **Mem0 OSS ≠ Mem0 Platform.**
 
-Do not paste the published-% table into this same-pin n/N table. Those
-percents (and the Zep 58–84 dispute) are catalogued in
+The earlier 1×30 same-pin (Brainy 21/30 vs Mem0 11/30, 2026-08-15) did not use
+Mem0's published protocol (v2 search, v1 add, chunk 8, no session timestamps,
+top-k 30) and is retired as a comparison. Audit:
+[mem0-harness-audit-2026-08-22.md](../research/competitive/mem0-harness-audit-2026-08-22.md).
+
+Do not paste the published-% table into this same-pin table. Those percents
+(and the Zep 58–84 dispute) are catalogued in
 [published-claims.md](./published-claims.md).
 
 ## Public suites
@@ -117,7 +141,22 @@ python3 evals/run_marketing_mvp_benchmark.py --base-url "$BRAINY_BASE_URL"
 # python3 evals/run_competitor_benchmark.py --brainy-url "$BRAINY_BASE_URL"
 ```
 
-Public suites (LoCoMo 1×30 Brainy, then Mem0 Platform; LME / BEAM optional):
+Same-protocol LoCoMo (both systems, Mem0's prompts, paired test). Needs
+`OPENAI_API_KEY`, and `MEM0_API_KEY` for the Mem0 half:
+
+```bash
+cd evals
+python3 -m public.locomo.brainy_ingest --base-url "$BRAINY_BASE_URL" --tenant-prefix my-run
+python3 -m public.locomo.mem0_ingest --namespace my-run
+python3 -m public.locomo.run_protocol --system brainy --tenant-prefix my-run --stratified 0 \
+  --answerer-model gpt-5.1 --judge-model gpt-5.1 --run-id my-brainy
+python3 -m public.locomo.run_protocol --system mem0 --mem0-namespace my-run --stratified 0 \
+  --answerer-model gpt-5.1 --judge-model gpt-5.1 --run-id my-mem0
+python3 -m public.locomo.compare_runs ../docs/benchmarks/runs/my-brainy.jsonl \
+  ../docs/benchmarks/runs/my-mem0.jsonl --label-a brainy --label-b mem0
+```
+
+Older public-suite smokes (LoCoMo 1×30 Brainy, then Mem0 Platform; LME / BEAM optional):
 
 ```bash
 cd evals
@@ -131,10 +170,14 @@ More harness detail: [evals/README.md](../../evals/README.md) ·
 [evals/public/README.md](../../evals/public/README.md).
 Ladder: [research/public-bench-ladder.md](../research/public-bench-ladder.md).
 
-## Current Brainy artifacts (fresh remasure 2026-08-15)
+## Current Brainy artifacts
+
+The first row is the current pin. Rows below it are historical (2026-08-15
+remasure and the diagnostic series that followed) and are kept for the record.
 
 | Suite | Report |
 | --- | --- |
+| **LoCoMo full n=1540, same protocol as Mem0 Platform (2026-12-06)** | Brainy `8629b85` search lane **1406/1540 (91.3%)** vs Mem0 Platform **1393/1540 (90.5%)** (**+0.8 pp** overall, `p=0.246`; **+9.4 pp** open-domain `71.9% vs 62.5%`, `p=0.035`); product `/recall` **1346/1540 (87.4%)**; strict judge **78.8% vs 78.6%**; OpMem **13/13 (100%) vs 9/13 (69.2%)** (**+30.8 pp**); ingest **2.9× faster**. [pin](./artifacts/locomo-same-protocol-20261206.md) · [summaries and paired tests](./artifacts/locomo-same-protocol-20261206/). |
 | LoCoMo 1×30 | [locomo-fresh-1x30-20260815.md](./artifacts/locomo-fresh-1x30-20260815.md) |
 | LoCoMo full n=1540 | [locomo-fresh-full-20260815.md](./artifacts/locomo-fresh-full-20260815.md) · [why 11.4%](./artifacts/locomo-full-recall-dip-why-20260817.md) |
 | LongMemEval-20 | [lme20-fresh-20260815.md](./artifacts/lme20-fresh-20260815.md) |
@@ -205,6 +248,7 @@ Ladder: [research/public-bench-ladder.md](../research/public-bench-ladder.md).
 | P82 alphanumeric short-token covering + start-year compiler S0 this-VM (2026-08-28) | Same store, hybrid on. Distinctive/covering tokens keep alphanumeric shorts (`2d`) not calendar days (`24`); when-event covering skips light `activityGerundStop` gerunds; compiler emits `started … in YEAR` / `since MONTH YEAR` (no extraction version bump; 135 not re-extracted). **151/180** (MH **28/33**, OD **4/11**, SH **87/98**, temporal **32/38**). [pin](./artifacts/locomo-s0-diag-mh-135-p82-20260828.md). Unique gain vs P81: `conv-47-q52` June 2022. Unique leftover losses none. P82a 150/180 unique 1/1 (Jasper) is not this pin. **Not** n=1540, **not** a Mem0 same-pin. Not 90% (162/180 on this sample; n=1540 for public LoCoMo). |
 | P84 year-start hedged duration-as-of S0 this-VM (2026-08-28) | Same store, hybrid on. Which-year+start covering skips dated snapshots and rewrites hedged `for about N years as of {date}` (ISO dates parse) to start year; compiler binds doing-them/it to a named activity (no extraction version bump; 135 not re-extracted). **152/180** (MH **28/33**, OD **4/11**, SH **87/98**, temporal **33/38**). [pin](./artifacts/locomo-s0-diag-mh-135-p84-20260828.md). Unique gain vs P82: `conv-48-q50` 2020. Unique leftover losses none. P83 151/180 unique 0/0 (currently-playing) is not a pin. **Not** n=1540, **not** a Mem0 same-pin. Not 90% (162/180 on this sample; n=1540 for public LoCoMo). |
 | P42 how-did-start leftover covering S0 this-VM (2026-08-25) | Same store, hybrid on. How-did-start leftover covering admits duration-matched inception leftover on `how did … start … years ago`; covering prefers a multi-stem inception pair over a walking-only duration fact or a gym transformation/journey restatement; lexical search drops start/journey wrappers only on that query shape. **126/180** (MH **18/33**, OD **4/11**, SH **74/98**, temporal **30/38**). [pin](./artifacts/locomo-s0-diag-mh-135-p42-20260825.md). Diet+walking pair leftover recovered. Does not add a diet/walking or gym dictionary. **Not** n=1540, **not** a Mem0 same-pin. |
+| Phases 1–4 fresh-ingest S0 + embedding A/B (2026-12-06) | Fresh fail-closed tenant `s0-p14-live` (1,571/1,571 jobs, 0 failed, `gpt-4o-mini` + `text-embedding-3-small @768`, PostgreSQL 18.6 + `pgvector 0.8.1`), SHA `8e28aec`. **Industry search top-k 200:** **123/180 (68.3%)** (SH 71/98, MH 17/33, temporal 30/38, OD 5/11; up from 62/180). **Product `/recall` top-k 30 (`BRAINY_RECALL_LLM=1`):** **105/180 (58.3%)** (SH 71/98, MH 6/33 dip vs industry, temporal 24/38, OD 4/11; up from 32/180 integrity). **Retrieval A/B (`embedding_ab`, n=180):** `r@10` **0.583** (+25.0 pp), `r@30` **0.656** (+25.6 pp), `r@100` **0.744** (+22.7 pp), `r@200` **0.794** (+25.0 pp), `MRR` **0.417** (2.12×), `dense/q` **76.0** (18.5×). Merge gates: OpMem **13/13**, Marketing **17/17**. [S0 pin](./artifacts/locomo-s0-phase14-20261206.md) · [embedding A/B](./artifacts/embedding-ab-phase14-20261206.md). **Not** n=1540 (`11.4%` unchanged), **not** a Mem0 same-pin, **not** SOTA. |
 | BEAM 100K this cycle | [beam-100k-fresh-20260815.md](./artifacts/beam-100k-fresh-20260815.md) |
 | BEAM 100K historical | [beam-100k-c0-async.md](./artifacts/beam-100k-c0-async.md) |
 

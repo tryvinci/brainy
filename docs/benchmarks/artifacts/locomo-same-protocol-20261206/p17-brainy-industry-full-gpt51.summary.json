@@ -1,0 +1,83 @@
+{
+  "metadata": {
+    "run_id": "p17-brainy-industry-full-gpt51",
+    "protocol": "mem0-published-locomo",
+    "system": "brainy",
+    "lane": "industry-search",
+    "answerer_model": "gpt-5.1@https://api.openai.com/v1",
+    "judge_model": "gpt-5.1@https://api.openai.com/v1",
+    "reasoning_effort": "",
+    "top_k": 200,
+    "n": 1540,
+    "expected_n": 1540,
+    "errors": 0,
+    "sample": "all scored questions, categories 1-4",
+    "dataset_url": "https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json",
+    "dataset_sha256": "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4",
+    "commit": "8629b85fb8141ae5897bde9eb564bea926eb1538",
+    "tenant_prefix": "s0-p17",
+    "mem0_namespace": "",
+    "search_mode": "hybrid",
+    "timestamp": "2026-12-06T18:40:13Z"
+  },
+  "judge_mem0_published": {
+    "correct": 1406,
+    "total": 1540,
+    "by_group": {
+      "multi-hop": {
+        "correct": 258,
+        "total": 282,
+        "accuracy": 0.9149
+      },
+      "open-domain": {
+        "correct": 69,
+        "total": 96,
+        "accuracy": 0.7188
+      },
+      "single-hop": {
+        "correct": 790,
+        "total": 841,
+        "accuracy": 0.9394
+      },
+      "temporal": {
+        "correct": 289,
+        "total": 321,
+        "accuracy": 0.9003
+      }
+    },
+    "accuracy": 0.913
+  },
+  "judge_strict": {
+    "correct": 1214,
+    "total": 1540,
+    "by_group": {
+      "multi-hop": {
+        "correct": 161,
+        "total": 282,
+        "accuracy": 0.5709
+      },
+      "open-domain": {
+        "correct": 62,
+        "total": 96,
+        "accuracy": 0.6458
+      },
+      "single-hop": {
+        "correct": 736,
+        "total": 841,
+        "accuracy": 0.8751
+      },
+      "temporal": {
+        "correct": 255,
+        "total": 321,
+        "accuracy": 0.7944
+      }
+    },
+    "accuracy": 0.7883
+  },
+  "latency": {
+    "p50": 929.7,
+    "p95": 2640.3,
+    "mean_context_chars": 23365,
+    "mean_results": 200
+  }
+}

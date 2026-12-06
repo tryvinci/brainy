@@ -1,0 +1,83 @@
+{
+  "metadata": {
+    "run_id": "p16-mem0-industry-full-gpt51",
+    "protocol": "mem0-published-locomo",
+    "system": "mem0",
+    "lane": "industry-search",
+    "answerer_model": "gpt-5.1@https://api.openai.com/v1",
+    "judge_model": "gpt-5.1@https://api.openai.com/v1",
+    "reasoning_effort": "",
+    "top_k": 200,
+    "n": 1540,
+    "expected_n": 1540,
+    "errors": 0,
+    "sample": "all scored questions, categories 1-4",
+    "dataset_url": "https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json",
+    "dataset_sha256": "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4",
+    "commit": "",
+    "tenant_prefix": "",
+    "mem0_namespace": "samepin-20261206",
+    "search_mode": "",
+    "timestamp": "2026-12-06T17:28:49Z"
+  },
+  "judge_mem0_published": {
+    "correct": 1393,
+    "total": 1540,
+    "by_group": {
+      "multi-hop": {
+        "correct": 261,
+        "total": 282,
+        "accuracy": 0.9255
+      },
+      "open-domain": {
+        "correct": 60,
+        "total": 96,
+        "accuracy": 0.625
+      },
+      "single-hop": {
+        "correct": 785,
+        "total": 841,
+        "accuracy": 0.9334
+      },
+      "temporal": {
+        "correct": 287,
+        "total": 321,
+        "accuracy": 0.8941
+      }
+    },
+    "accuracy": 0.9045
+  },
+  "judge_strict": {
+    "correct": 1211,
+    "total": 1540,
+    "by_group": {
+      "multi-hop": {
+        "correct": 165,
+        "total": 282,
+        "accuracy": 0.5851
+      },
+      "open-domain": {
+        "correct": 53,
+        "total": 96,
+        "accuracy": 0.5521
+      },
+      "single-hop": {
+        "correct": 736,
+        "total": 841,
+        "accuracy": 0.8751
+      },
+      "temporal": {
+        "correct": 257,
+        "total": 321,
+        "accuracy": 0.8006
+      }
+    },
+    "accuracy": 0.7864
+  },
+  "latency": {
+    "p50": 825.3,
+    "p95": 1637.6,
+    "mean_context_chars": 26097,
+    "mean_results": 200
+  }
+}

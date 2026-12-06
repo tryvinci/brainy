@@ -5,10 +5,12 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"brainy/internal/config"
+	"brainy/internal/embedding"
 	"brainy/internal/jobs"
 	"brainy/internal/memory"
 	"brainy/internal/observability"
@@ -58,8 +60,9 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	extractor := buildWorkerExtractor(cfg, logger, store)
-	processor := jobs.NewProcessorWithExtractor(store, metrics, extractor).WithEmbedder(config.BuildEmbedder(cfg, logger))
+	embedder := config.BuildEmbedder(cfg, logger)
+	extractor := buildWorkerExtractor(cfg, logger, store, embedder)
+	processor := jobs.NewProcessorWithExtractor(store, metrics, extractor).WithEmbedder(embedder)
 	processor.PersistRuntime(context.Background())
 	switch cfg.WorkerMode {
 	case "loop":
@@ -78,7 +81,7 @@ func main() {
 	}
 }
 
-func buildWorkerExtractor(cfg config.Config, logger *slog.Logger, store *postgres.Store) memory.Extractor {
+func buildWorkerExtractor(cfg config.Config, logger *slog.Logger, store *postgres.Store, embedder embedding.Embedder) memory.Extractor {
 	providerCfg := memory.ProviderConfig{
 		BaseURL: cfg.ProviderBaseURL,
 		APIKey:  cfg.ProviderAPIKey,
@@ -88,11 +91,11 @@ func buildWorkerExtractor(cfg config.Config, logger *slog.Logger, store *postgre
 	}
 	if !providerCfg.Configured() {
 		logger.Info("worker using deterministic extractor")
-		return memory.NewContextualExtractor(memory.NewDeterministicExtractor(), store)
+		return memory.NewContextualExtractor(memory.NewDeterministicExtractor(), store).WithEmbedder(embedder)
 	}
 	logger.Info("worker using provider extractor", "base_url", providerCfg.BaseURL, "model", providerCfg.Model, "strict", providerCfg.Strict)
 	inner := memory.NewProviderExtractor(providerCfg, nil)
-	return memory.NewContextualExtractor(inner, store)
+	return memory.NewContextualExtractor(inner, store).WithEmbedder(embedder)
 }
 
 func runLoop(processor *jobs.Processor, interval time.Duration, concurrency int, logger *slog.Logger) {
@@ -103,32 +106,40 @@ func runLoop(processor *jobs.Processor, interval time.Duration, concurrency int,
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		processed, err := processor.ProcessAvailable(ctx, concurrency)
-		if err != nil {
-			// Job already failed/requeued inside ProcessNext. Keep the loop
-			// alive so a single provider flake cannot stall the queue.
-			logger.Error("processing failed", "error", err, "processed", processed)
-			select {
-			case <-ctx.Done():
-				logger.Info("brainy worker shutting down")
-				return
-			case <-ticker.C:
+	// Run persistent worker goroutines so idle slots never collapse concurrency
+	// to 1 while another subject drains a long FIFO queue.
+	var wg sync.WaitGroup
+	wg.Add(concurrency)
+	for slot := 0; slot < concurrency; slot++ {
+		go func(slotID int) {
+			defer wg.Done()
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				if ctx.Err() != nil {
+					return
+				}
+				processed, err := processor.ProcessNext(ctx)
+				if err != nil {
+					logger.Error("processing failed", "slot", slotID, "error", err, "processed", processed)
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+					}
+					continue
+				}
+				if processed {
+					continue
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
 			}
-			continue
-		}
-		if processed > 0 {
-			continue
-		}
-
-		select {
-		case <-ctx.Done():
-			logger.Info("brainy worker shutting down")
-			return
-		case <-ticker.C:
-		}
+		}(slot)
 	}
+	wg.Wait()
+	logger.Info("brainy worker shutting down")
 }

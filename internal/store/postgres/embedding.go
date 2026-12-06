@@ -31,49 +31,81 @@ func (s *Store) WriteEmbedding(ctx context.Context, rec embedding.Record) error 
 		dims = len(floats)
 	}
 	now := time.Now().UTC()
-	_, err := s.pool.Exec(ctx, `
-INSERT INTO memory_embeddings (
-    memory_id, tenant_id, subject_id, embedding, updated_at,
-    embedding_provider, embedding_model, embedding_dimensions, embedding_version
-)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-ON CONFLICT (memory_id) DO UPDATE
-SET embedding = EXCLUDED.embedding,
-    updated_at = EXCLUDED.updated_at,
-    embedding_provider = EXCLUDED.embedding_provider,
-    embedding_model = EXCLUDED.embedding_model,
-    embedding_dimensions = EXCLUDED.embedding_dimensions,
-    embedding_version = EXCLUDED.embedding_version
-`, rec.MemoryID, rec.TenantID, rec.SubjectID, floats, now, rec.Provider, rec.Model, dims, rec.Version)
+	ready, err := s.vectorANNReady(ctx)
 	if err != nil {
+		ready = false
+	}
+
+	// Single-statement CTE upserts memory_embeddings (including embedding_vec_768
+	// when pgvector is ready) and updates memory_records.embedding in one DB
+	// round-trip instead of 3 sequential queries per write.
+	if ready && len(floats) == embedding.ProviderDim {
+		_, err = s.pool.Exec(ctx, `
+WITH upsert_emb AS (
+  INSERT INTO memory_embeddings (
+      memory_id, tenant_id, subject_id, embedding, updated_at,
+      embedding_provider, embedding_model, embedding_dimensions, embedding_version,
+      embedding_vec_768
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::vector(768))
+  ON CONFLICT (memory_id) DO UPDATE
+  SET embedding = EXCLUDED.embedding,
+      updated_at = EXCLUDED.updated_at,
+      embedding_provider = EXCLUDED.embedding_provider,
+      embedding_model = EXCLUDED.embedding_model,
+      embedding_dimensions = EXCLUDED.embedding_dimensions,
+      embedding_version = EXCLUDED.embedding_version,
+      embedding_vec_768 = EXCLUDED.embedding_vec_768
+  RETURNING memory_id
+)
+UPDATE memory_records SET embedding = $4 WHERE memory_id = $1
+`, rec.MemoryID, rec.TenantID, rec.SubjectID, floats, now, rec.Provider, rec.Model, dims, rec.Version, vectorLiteral(floats))
+		return err
+	}
+
+	if ready {
+		_, err = s.pool.Exec(ctx, `
+WITH upsert_emb AS (
+  INSERT INTO memory_embeddings (
+      memory_id, tenant_id, subject_id, embedding, updated_at,
+      embedding_provider, embedding_model, embedding_dimensions, embedding_version,
+      embedding_vec_768
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL)
+  ON CONFLICT (memory_id) DO UPDATE
+  SET embedding = EXCLUDED.embedding,
+      updated_at = EXCLUDED.updated_at,
+      embedding_provider = EXCLUDED.embedding_provider,
+      embedding_model = EXCLUDED.embedding_model,
+      embedding_dimensions = EXCLUDED.embedding_dimensions,
+      embedding_version = EXCLUDED.embedding_version,
+      embedding_vec_768 = NULL
+  RETURNING memory_id
+)
+UPDATE memory_records SET embedding = $4 WHERE memory_id = $1
+`, rec.MemoryID, rec.TenantID, rec.SubjectID, floats, now, rec.Provider, rec.Model, dims, rec.Version)
 		return err
 	}
 
 	_, err = s.pool.Exec(ctx, `
-UPDATE memory_records SET embedding = $2 WHERE memory_id = $1
-`, rec.MemoryID, floats)
-	if err != nil {
-		return err
-	}
-
-	ready, err := s.vectorANNReady(ctx)
-	if err != nil || !ready {
-		return nil
-	}
-
-	if len(floats) != embedding.ProviderDim {
-		_, _ = s.pool.Exec(ctx, `
-UPDATE memory_embeddings SET embedding_vec_768 = NULL WHERE memory_id = $1
-`, rec.MemoryID)
-		return nil
-	}
-
-	_, _ = s.pool.Exec(ctx, `
-UPDATE memory_embeddings
-SET embedding_vec_768 = $2::vector(768)
-WHERE memory_id = $1
-`, rec.MemoryID, vectorLiteral(floats))
-	return nil
+WITH upsert_emb AS (
+  INSERT INTO memory_embeddings (
+      memory_id, tenant_id, subject_id, embedding, updated_at,
+      embedding_provider, embedding_model, embedding_dimensions, embedding_version
+  )
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+  ON CONFLICT (memory_id) DO UPDATE
+  SET embedding = EXCLUDED.embedding,
+      updated_at = EXCLUDED.updated_at,
+      embedding_provider = EXCLUDED.embedding_provider,
+      embedding_model = EXCLUDED.embedding_model,
+      embedding_dimensions = EXCLUDED.embedding_dimensions,
+      embedding_version = EXCLUDED.embedding_version
+  RETURNING memory_id
+)
+UPDATE memory_records SET embedding = $4 WHERE memory_id = $1
+`, rec.MemoryID, rec.TenantID, rec.SubjectID, floats, now, rec.Provider, rec.Model, dims, rec.Version)
+	return err
 }
 
 func (s *Store) LoadEmbeddings(ctx context.Context, tenantID, subjectID string) (map[string][]float32, error) {
@@ -115,6 +147,12 @@ LIMIT $3`
 	return out, rows.Err()
 }
 
+// exactSubjectVectorScanThreshold bounds when SearchByEmbedding uses an exact
+// per-subject cosine scan over the (tenant_id, subject_id) index instead of the
+// global HNSW index. Below this count, exact scan runs in a few milliseconds
+// with 100% recall and zero global-HNSW post-filtering loss across tenants.
+const exactSubjectVectorScanThreshold = 5000
+
 func (s *Store) SearchByEmbedding(ctx context.Context, tenantID, subjectID string, query []float32, limit int) (map[string]float64, error) {
 	if limit <= 0 {
 		limit = 20
@@ -129,9 +167,106 @@ func (s *Store) SearchByEmbedding(ctx context.Context, tenantID, subjectID strin
 		ready = false
 	}
 
-	out := map[string]float64{}
 	if ready && len(query) == embedding.ProviderDim {
-		rows, err := s.pool.Query(ctx, `
+		vecLit := vectorLiteral(floats)
+		var subjectCount int
+		countErr := s.pool.QueryRow(ctx, `
+SELECT COUNT(*) FROM (
+  SELECT 1
+  FROM memory_embeddings
+  WHERE tenant_id = $1 AND subject_id = $2
+    AND embedding_vec_768 IS NOT NULL
+  LIMIT $3
+) sub
+`, tenantID, subjectID, exactSubjectVectorScanThreshold+1).Scan(&subjectCount)
+		if countErr == nil && subjectCount == 0 {
+			return map[string]float64{}, nil
+		}
+		if countErr == nil && subjectCount <= exactSubjectVectorScanThreshold {
+			if out, err := s.searchByEmbeddingExact(ctx, tenantID, subjectID, vecLit, limit); err == nil {
+				return out, nil
+			}
+		} else {
+			if out, err := s.searchByEmbeddingHNSW(ctx, tenantID, subjectID, vecLit, limit); err == nil && len(out) >= limit {
+				return out, nil
+			}
+			// Fallback to exact scoped scan if global HNSW post-filtering
+			// starved results on older pgvector without iterative_scan.
+			if out, err := s.searchByEmbeddingExact(ctx, tenantID, subjectID, vecLit, limit); err == nil {
+				return out, nil
+			}
+		}
+	}
+
+	// ANN inactive or unusable: do not silently scan the last 256 writes.
+	// Callers fall through to a full in-process cosine over ListActiveMemories.
+	return map[string]float64{}, nil
+}
+
+// searchByEmbeddingExact materializes the tenant/subject vector slice using the
+// (tenant_id, subject_id) btree index so Postgres computes exact cosine distance
+// without global HNSW post-filtering starvation.
+func (s *Store) searchByEmbeddingExact(ctx context.Context, tenantID, subjectID, vecLit string, limit int) (map[string]float64, error) {
+	rows, err := s.pool.Query(ctx, `
+WITH scoped AS MATERIALIZED (
+  SELECT e.memory_id, e.embedding_vec_768
+  FROM memory_embeddings e
+  JOIN memory_records m ON m.memory_id = e.memory_id
+  WHERE e.tenant_id = $1 AND e.subject_id = $2
+    AND m.status = 'active'
+    AND e.embedding_vec_768 IS NOT NULL
+)
+SELECT memory_id, 1 - (embedding_vec_768 <=> $3::vector(768)) AS similarity
+FROM scoped
+ORDER BY embedding_vec_768 <=> $3::vector(768)
+LIMIT $4
+`, tenantID, subjectID, vecLit, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]float64, limit)
+	for rows.Next() {
+		var memoryID string
+		var similarity float64
+		if err := rows.Scan(&memoryID, &similarity); err != nil {
+			return nil, err
+		}
+		out[memoryID] = similarity
+	}
+	return out, rows.Err()
+}
+
+// searchByEmbeddingHNSW raises hnsw.ef_search and enables pgvector 0.8+
+// hnsw.iterative_scan (when supported) inside a read-only transaction so
+// filtered ANN queries on large subjects do not starve at default ef_search=40.
+func (s *Store) searchByEmbeddingHNSW(ctx context.Context, tenantID, subjectID, vecLit string, limit int) (map[string]float64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	efSearch := limit * 4
+	if efSearch < 200 {
+		efSearch = 200
+	}
+	if efSearch > 1000 {
+		efSearch = 1000
+	}
+	_, _ = tx.Exec(ctx, fmt.Sprintf("SET LOCAL hnsw.ef_search = %d", efSearch))
+	// pgvector 0.8+ supports hnsw.iterative_scan; guard with a savepoint so
+	// pgvector 0.5-0.7 sessions do not abort the transaction.
+	if _, err := tx.Exec(ctx, "SAVEPOINT sp_hnsw_iter"); err == nil {
+		if _, err := tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order"); err != nil {
+			_, _ = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT sp_hnsw_iter")
+		}
+		_, _ = tx.Exec(ctx, "RELEASE SAVEPOINT sp_hnsw_iter")
+	}
+
+	rows, err := tx.Query(ctx, `
 SELECT e.memory_id, 1 - (e.embedding_vec_768 <=> $3::vector(768)) AS similarity
 FROM memory_embeddings e
 JOIN memory_records m ON m.memory_id = e.memory_id
@@ -140,27 +275,24 @@ WHERE e.tenant_id = $1 AND e.subject_id = $2
   AND e.embedding_vec_768 IS NOT NULL
 ORDER BY e.embedding_vec_768 <=> $3::vector(768)
 LIMIT $4
-`, tenantID, subjectID, vectorLiteral(floats), limit)
-		if err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var memoryID string
-				var similarity float64
-				if err := rows.Scan(&memoryID, &similarity); err != nil {
-					return nil, err
-				}
-				out[memoryID] = similarity
-			}
-			if err := rows.Err(); err != nil {
-				return nil, err
-			}
-			return out, nil
-		}
+`, tenantID, subjectID, vecLit, limit)
+	if err != nil {
+		return nil, err
 	}
-
-	// ANN inactive or unusable: do not silently scan the last 256 writes.
-	// Callers fall through to a full in-process cosine over ListActiveMemories.
-	return map[string]float64{}, nil
+	defer rows.Close()
+	out := make(map[string]float64, limit)
+	for rows.Next() {
+		var memoryID string
+		var similarity float64
+		if err := rows.Scan(&memoryID, &similarity); err != nil {
+			return nil, err
+		}
+		out[memoryID] = similarity
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 type ANNStatus struct {

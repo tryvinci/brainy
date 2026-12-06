@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,9 +35,13 @@ type RecallRequest struct {
 	View              string `json:"view,omitempty"` // current | historical | all
 	AsOf              string `json:"as_of,omitempty"`
 	IncludeProvenance bool   `json:"include_provenance,omitempty"`
-	MaxEvidenceTokens int    `json:"max_evidence_tokens,omitempty"`
-	CandidateLimit    int    `json:"candidate_limit,omitempty"`
-	OracleMode        string `json:"oracle_mode,omitempty"` // reader | evidence | semantic | representation | retrieval | coverage | ""
+	MaxEvidenceTokens   int    `json:"max_evidence_tokens,omitempty"`
+	CandidateLimit      int    `json:"candidate_limit,omitempty"`
+	OracleMode          string `json:"oracle_mode,omitempty"` // reader | evidence | semantic | representation | retrieval | coverage | ""
+	// Synthesis selects answer synthesis mode: "" (env default), "structured"
+	// (deterministic only), "llm" (grounded LLM over EvidencePacket), or "auto".
+	Synthesis           string `json:"synthesis,omitempty"`
+	ExpandSessionWindow bool   `json:"expand_session_window,omitempty"`
 }
 
 // RecallItem is one enumerated value with evidence.
@@ -67,6 +72,14 @@ func (s *Service) Recall(ctx context.Context, req RecallRequest) (RecallResponse
 	if strings.TrimSpace(req.TenantID) == "" || strings.TrimSpace(req.SubjectID) == "" || strings.TrimSpace(req.Query) == "" {
 		return RecallResponse{}, errors.New("tenant_id, subject_id, and q are required")
 	}
+	// Reader path: hybrid retrieval + one grounded model call. Selected per
+	// request (synthesis="reader") or as the deployment default
+	// (BRAINY_RECALL_MODE=reader). An explicit oracle or other synthesis value
+	// keeps the structured path.
+	synth := strings.ToLower(strings.TrimSpace(req.Synthesis))
+	if strings.TrimSpace(req.OracleMode) == "" && readerHandles(req) && (synth == RecallModeReader || (synth == "" && ReaderRecallEnabled() && isGeneralMemoryRequest(req.Vertical, ""))) {
+		return s.recallWithReader(ctx, req)
+	}
 	modeExplicit := strings.TrimSpace(req.Mode) != ""
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	topK := req.TopK
@@ -89,10 +102,11 @@ func (s *Service) Recall(ctx context.Context, req RecallRequest) (RecallResponse
 		hist = true
 	}
 	search, err := s.SearchOpt(ctx, req.TenantID, req.SubjectID, req.Vertical, "", req.Query, SearchOptions{
-		IncludeHistorical: hist,
-		IncludeEpisodes:   strings.EqualFold(req.View, "all"),
-		Limit:             topK,
-		CandidateLimit:    req.CandidateLimit,
+		IncludeHistorical:   hist,
+		IncludeEpisodes:     strings.EqualFold(req.View, "all"),
+		Limit:               topK,
+		CandidateLimit:      req.CandidateLimit,
+		ExpandSessionWindow: req.ExpandSessionWindow,
 	})
 	if err != nil {
 		return RecallResponse{}, err
@@ -613,7 +627,7 @@ func (s *Service) Recall(ctx context.Context, req RecallRequest) (RecallResponse
 			hybrid = hybridReaderResult{Reason: "leftover_covering"}
 			out.Explain["hybrid_skipped_leftover_covering"] = true
 		} else {
-			hybrid = s.synthesizeHybridAnswer(ctx, req.Query, plan, pkt)
+			hybrid = s.synthesizeHybridAnswerWithMode(ctx, req.Query, plan, pkt, req.Synthesis, budget)
 		}
 		if hybrid.Reason != "" {
 			out.Explain["hybrid_reader_reason"] = hybrid.Reason
@@ -6247,7 +6261,22 @@ func looksInterrogativeLine(s string) bool {
 	return false
 }
 
+// leftoverCoveringEnabled defaults ON for backward compatibility; set
+// BRAINY_LEFTOVER_COVERING=false to run pure representation + hybrid retrieval
+// + grounded LLM synthesis for clean A/B ablation.
+func leftoverCoveringEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("BRAINY_LEFTOVER_COVERING"))) {
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return true
+	}
+}
+
 func leftoverCoveringSpecificAnswer(query string, hops []HopResult, pkt EvidencePacket) string {
+	if !leftoverCoveringEnabled() {
+		return ""
+	}
 	if looksPolarQuery(query) {
 		return ""
 	}

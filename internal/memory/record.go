@@ -93,6 +93,22 @@ func BuildMemoryRecord(memoryID string, now time.Time, req IngestRequest, extrac
 			record.Primitive = p
 		}
 	}
+	if isTurnEpisode(extracted) {
+		record.Primitive = PrimitiveEpisode
+		record.ExtractionVersion = turnEpisodeVersion
+		if record.Metadata == nil {
+			record.Metadata = map[string]any{}
+		}
+		if sp, ok := extracted.Explain[MetadataSpeaker].(string); ok && sp != "" {
+			record.Metadata[MetadataSpeaker] = sp
+		}
+		if seq, ok := extracted.Explain[MetadataTurnSeq].(string); ok && seq != "" {
+			record.Metadata[MetadataTurnSeq] = seq
+		}
+		// The same words said in two sessions are two turns, not one memory.
+		session, _ := record.Metadata["session_id"].(string)
+		record.DedupeKey = DedupeKey(req.TenantID, req.SubjectID, "turn:"+session, record.Content)
+	}
 	if p, ok := extracted.Explain["primitive"].(string); ok && p != "" && record.Primitive == "" {
 		record.Primitive = p
 	}
@@ -210,19 +226,41 @@ type relativeResolution struct {
 	event      time.Time
 	kind       relativeKind
 	weekendSun time.Time
+	// approx marks a phrase that names a span ("last week", "a few days ago"),
+	// not a day. The annotation must not present it as an exact date.
+	approx bool
 }
 
 // EnrichRelativeEventTime appends an absolute date when dialogue uses relative
 // time words ("yesterday", "last Saturday", "10 years ago") so search/answer
 // can resolve event time against session observed_at. Last-weekday / last-week
 // also keep the session-relative phrase ("the Friday before 15 July 2023").
+//
+// The annotation is only as precise as the phrase. "Yesterday" names a day and
+// gets a date. "Last week" names a span and gets "around <date>"; "last month"
+// gets the month; "last year" gets the year. Stamping a span with one exact
+// day makes every reader downstream repeat a date nobody said.
 func EnrichRelativeEventTime(content string, at time.Time) string {
 	lower := strings.ToLower(content)
 	res, ok := resolveRelativeEvent(lower, at)
 	if !ok || res.event.IsZero() {
 		return content
 	}
-	stamp := res.event.Format("2 January 2006")
+	day := res.event.Format("2 January 2006")
+	if strings.Contains(lower, strings.ToLower(day)) {
+		return content
+	}
+	stamp := day
+	switch {
+	case res.kind == relKindMonth:
+		stamp = res.event.Format("January 2006")
+	case res.kind == relKindYears && parseYearsAgo(lower) > 0:
+		stamp = "around " + res.event.Format("2006")
+	case res.kind == relKindYears:
+		stamp = res.event.Format("2006")
+	case res.approx:
+		stamp = "around " + day
+	}
 	if strings.Contains(lower, strings.ToLower(stamp)) {
 		return content
 	}
@@ -245,19 +283,60 @@ func EnrichRelativeEventTime(content string, at time.Time) string {
 
 func sessionRelativePhrase(res relativeResolution, at time.Time) string {
 	obs := at.Format("2 January 2006")
+	days := int(res.event.Sub(at).Hours() / 24)
 	switch res.kind {
 	case relKindWeekday:
+		if res.event.After(at) {
+			return "the " + res.event.Weekday().String() + " after " + obs
+		}
 		return "the " + res.event.Weekday().String() + " before " + obs
 	case relKindWeek:
-		return "the week before " + obs
+		switch {
+		case days == -7:
+			return "the week before " + obs
+		case days == -14:
+			return "two weeks before " + obs
+		case days == 7:
+			return "the week after " + obs
+		case days == 0:
+			return "the week of " + obs
+		}
 	case relKindWeekend:
+		if res.event.After(at) || sameDay(res.event, at) {
+			return "the weekend after " + obs
+		}
 		return "the weekend before " + obs
 	case relKindDay:
-		if res.event.Equal(at.AddDate(0, 0, -1)) {
+		switch {
+		case res.approx && days < 0:
+			return "a few days before " + obs
+		case days == -1:
 			return "the day before " + obs
+		case days == 1:
+			return "the day after " + obs
+		}
+	case relKindMonth:
+		switch {
+		case res.approx && res.event.Before(at):
+			return "the month before " + obs
+		case res.approx && res.event.After(at):
+			return "the month after " + obs
+		}
+	case relKindYears:
+		switch {
+		case res.approx && res.event.Before(at):
+			return "the year before " + obs
+		case res.approx && res.event.After(at):
+			return "the year after " + obs
 		}
 	}
 	return ""
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
 }
 
 func resolveRelativeEvent(lower string, at time.Time) (relativeResolution, bool) {
@@ -269,34 +348,41 @@ func resolveRelativeEvent(lower string, at time.Time) (relativeResolution, bool)
 	case strings.Contains(lower, "three days ago"), strings.Contains(lower, "3 days ago"):
 		return relativeResolution{event: at.AddDate(0, 0, -3), kind: relKindDay}, true
 	case strings.Contains(lower, "a few days ago"), strings.Contains(lower, "couple days ago"), strings.Contains(lower, "couple of days ago"):
-		return relativeResolution{event: at.AddDate(0, 0, -3), kind: relKindDay}, true
+		return relativeResolution{event: at.AddDate(0, 0, -3), kind: relKindDay, approx: true}, true
 	case strings.Contains(lower, "yesterday"):
 		return relativeResolution{event: at.AddDate(0, 0, -1), kind: relKindDay}, true
 	case strings.Contains(lower, "tomorrow"):
 		return relativeResolution{event: at.AddDate(0, 0, 1), kind: relKindDay}, true
-	case strings.Contains(lower, "last week"), strings.Contains(lower, "a week ago"), strings.Contains(lower, "1 week ago"):
-		return relativeResolution{event: at.AddDate(0, 0, -7), kind: relKindWeek}, true
-	case strings.Contains(lower, "two weeks ago"), strings.Contains(lower, "2 weeks ago"):
-		return relativeResolution{event: at.AddDate(0, 0, -14), kind: relKindWeek}, true
-	case strings.Contains(lower, "next week"):
-		return relativeResolution{event: at.AddDate(0, 0, 7), kind: relKindWeek}, true
-	case strings.Contains(lower, "last month"), strings.Contains(lower, "a month ago"):
-		return relativeResolution{event: at.AddDate(0, -1, 0), kind: relKindMonth}, true
-	case strings.Contains(lower, "next month"):
-		return relativeResolution{event: at.AddDate(0, 1, 0), kind: relKindMonth}, true
-	case strings.Contains(lower, "last year"), strings.Contains(lower, "a year ago"), strings.Contains(lower, "1 year ago"):
-		return relativeResolution{event: at.AddDate(-1, 0, 0), kind: relKindYears}, true
-	case strings.Contains(lower, "next year"):
-		return relativeResolution{event: at.AddDate(1, 0, 0), kind: relKindYears}, true
+	// Weekend phrases come before week phrases: "last weekend" contains
+	// "last week" and "next weekend" contains "next week".
 	case strings.Contains(lower, "this weekend"), strings.Contains(lower, "coming weekend"), strings.Contains(lower, "next weekend"):
-		return relativeResolution{event: nextWeekend(at), kind: relKindWeekend}, true
+		sat := nextWeekend(at)
+		return relativeResolution{event: sat, weekendSun: sat.AddDate(0, 0, 1), kind: relKindWeekend}, true
 	case strings.Contains(lower, "last weekend"):
 		sat := previousWeekend(at)
 		return relativeResolution{event: sat, weekendSun: sat.AddDate(0, 0, 1), kind: relKindWeekend}, true
+	case strings.Contains(lower, "last week"), strings.Contains(lower, "a week ago"), strings.Contains(lower, "1 week ago"):
+		return relativeResolution{event: at.AddDate(0, 0, -7), kind: relKindWeek, approx: true}, true
+	case strings.Contains(lower, "two weeks ago"), strings.Contains(lower, "2 weeks ago"):
+		return relativeResolution{event: at.AddDate(0, 0, -14), kind: relKindWeek, approx: true}, true
+	case strings.Contains(lower, "next week"):
+		return relativeResolution{event: at.AddDate(0, 0, 7), kind: relKindWeek, approx: true}, true
+	case strings.Contains(lower, "last month"), strings.Contains(lower, "a month ago"):
+		return relativeResolution{event: at.AddDate(0, -1, 0), kind: relKindMonth, approx: true}, true
+	case strings.Contains(lower, "next month"):
+		return relativeResolution{event: at.AddDate(0, 1, 0), kind: relKindMonth, approx: true}, true
+	case strings.Contains(lower, "last year"), strings.Contains(lower, "a year ago"), strings.Contains(lower, "1 year ago"):
+		return relativeResolution{event: at.AddDate(-1, 0, 0), kind: relKindYears, approx: true}, true
+	case strings.Contains(lower, "next year"):
+		return relativeResolution{event: at.AddDate(1, 0, 0), kind: relKindYears, approx: true}, true
 	case strings.Contains(lower, "the week before"), strings.Contains(lower, "a week before"):
-		return relativeResolution{event: at.AddDate(0, 0, -7), kind: relKindWeek}, true
-	case strings.Contains(lower, "today"), strings.Contains(lower, "this week"), strings.Contains(lower, "this month"):
+		return relativeResolution{event: at.AddDate(0, 0, -7), kind: relKindWeek, approx: true}, true
+	case strings.Contains(lower, "today"):
 		return relativeResolution{event: at, kind: relKindOther}, true
+	case strings.Contains(lower, "this week"):
+		return relativeResolution{event: at, kind: relKindWeek, approx: true}, true
+	case strings.Contains(lower, "this month"):
+		return relativeResolution{event: at, kind: relKindMonth}, true
 	}
 	if days := parseDaysOffset(lower); days != 0 {
 		return relativeResolution{event: at.AddDate(0, 0, days), kind: relKindDay}, true

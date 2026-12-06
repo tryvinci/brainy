@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 
@@ -330,7 +331,7 @@ def _harvest_structured_items(question: str, memories: list[dict]) -> str:
     if not want_list and not want_attr:
         return ""
     items: list[str] = []
-    for m in memories[:40]:
+    for m in memories[:200]:
         content = (m.get("content") or "").strip()
         if not content:
             continue
@@ -382,15 +383,45 @@ def _statement_join(memories: list[dict]) -> str:
     return " | ".join(parts)
 
 
-def _llm_answer(
-    question: str,
+def _answerer_limits() -> tuple[int, int]:
+    """Return (max_items, max_chars) for packing retrieved memories into the LLM context."""
+    def _env_int(name: str, default: int) -> int:
+        raw = (os.environ.get(name) or "").strip()
+        if not raw:
+            return default
+        try:
+            n = int(raw)
+            return n if n > 0 else default
+        except ValueError:
+            return default
+
+    return (
+        _env_int("BRAINY_ANSWERER_MAX_MEMORIES", 200),
+        _env_int("BRAINY_ANSWERER_MAX_CHARS", 24000),
+    )
+
+
+def _pack_memories_for_context(
     memories: list[dict],
-    config: LLMConfig,
     *,
-    extractive: bool = False,
-) -> str:
-    lines = []
-    for m in memories[:40]:
+    max_items: int | None = None,
+    max_chars: int | None = None,
+) -> list[str]:
+    """Pack retrieved memories up to explicit item & character budgets.
+
+    Replaces the silent ``memories[:40]`` slice so industry-search runs with
+    ``top_k=200`` actually deliver retrieved memories within a bounded context
+    budget while preserving rank order and ``observed_at`` timestamps.
+    """
+    default_items, default_chars = _answerer_limits()
+    item_cap = default_items if max_items is None else max(1, int(max_items))
+    char_cap = default_chars if max_chars is None else max(256, int(max_chars))
+
+    lines: list[str] = []
+    used_chars = 0
+    for m in memories:
+        if len(lines) >= item_cap:
+            break
         content = (m.get("content") or "").strip()
         if not content:
             continue
@@ -398,15 +429,35 @@ def _llm_answer(
         if content.endswith("?") and not any(ch.isdigit() for ch in content):
             continue
         observed = (m.get("observed_at") or "").strip()
-        if observed:
-            lines.append(f"- {content} [event_time={observed}]")
-        else:
-            lines.append(f"- {content}")
+        line = f"- {content} [event_time={observed}]" if observed else f"- {content}"
+        extra = len(line) + (1 if lines else 0)
+        if lines and used_chars + extra > char_cap:
+            break
+        lines.append(line)
+        used_chars += extra
+
     if not lines:
-        for m in memories[:12]:
+        for m in memories[: min(12, item_cap)]:
             content = (m.get("content") or "").strip()
-            if content:
-                lines.append(f"- {content}")
+            if not content:
+                continue
+            line = f"- {content}"
+            extra = len(line) + (1 if lines else 0)
+            if lines and used_chars + extra > char_cap:
+                break
+            lines.append(line)
+            used_chars += extra
+    return lines
+
+
+def _llm_answer(
+    question: str,
+    memories: list[dict],
+    config: LLMConfig,
+    *,
+    extractive: bool = False,
+) -> str:
+    lines = _pack_memories_for_context(memories)
     context = "\n".join(lines)
     if extractive:
         system = (

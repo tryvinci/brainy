@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"brainy/internal/auth"
 	"brainy/internal/embedding"
 	"brainy/internal/memory"
 
@@ -1143,5 +1144,166 @@ func TestEmbeddingProvenanceAndNoBoundedFallback(t *testing.T) {
 	payload, _, ok, err = store.GetProviderRuntime(ctx, "worker")
 	if err != nil || !ok || string(payload) == "" {
 		t.Fatalf("expected runtime payload, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestFTSDisjunctiveRankingAndBatchGetMemoriesByIDs(t *testing.T) {
+	if got := ftsQueryFromPatterns([]string{"%maya%", "%greyhound%", "%self-care%", "%maya%"}); got != "maya | greyhound | self | care" {
+		t.Fatalf("unexpected disjunctive FTS query: %q", got)
+	}
+
+	t.Setenv("LANG", "C")
+	t.Setenv("LC_ALL", "C")
+	ctx := context.Background()
+	port := randomPort(405)
+	root := t.TempDir()
+	postgres := embeddedpostgres.NewDatabase(
+		embeddedpostgres.DefaultConfig().
+			Port(port).
+			Username("brainy").
+			Password("brainy").
+			Database("brainy").
+			Version(embeddedpostgres.V17).
+			RuntimePath(filepath.Join(root, "runtime")).
+			DataPath(filepath.Join(root, "data")).
+			BinariesPath(filepath.Join(root, "binaries")),
+	)
+	if err := postgres.Start(); err != nil {
+		t.Fatalf("embedded postgres unavailable: %v", err)
+	}
+	defer func() {
+		_ = postgres.Stop()
+	}()
+
+	store, err := New(ctx, dsn(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.ApplyMigrations(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	recs := []memory.MemoryRecord{
+		{
+			MemoryID:          "mem_fts_1",
+			TenantID:          "t1",
+			SubjectID:         "u1",
+			Kind:              memory.KindFact,
+			Content:           "Maya adopted a rescue greyhound in Portland.",
+			SourceText:        "Maya adopted a rescue greyhound in Portland.",
+			SourceType:        "conversation",
+			DedupeKey:         memory.DedupeKey("t1", "u1", memory.KindFact, "Maya adopted a rescue greyhound in Portland."),
+			Status:            memory.StatusActive,
+			Confidence:        0.9,
+			ExtractionVersion: "test",
+			CreatedAt:         now.Add(-2 * time.Hour),
+			UpdatedAt:         now.Add(-2 * time.Hour),
+		},
+		{
+			MemoryID:          "mem_fts_2",
+			TenantID:          "t1",
+			SubjectID:         "u1",
+			Kind:              memory.KindFact,
+			Content:           "Maya enjoys herbal tea every afternoon.",
+			SourceText:        "Maya enjoys herbal tea every afternoon.",
+			SourceType:        "conversation",
+			DedupeKey:         memory.DedupeKey("t1", "u1", memory.KindFact, "Maya enjoys herbal tea every afternoon."),
+			Status:            memory.StatusActive,
+			Confidence:        0.9,
+			ExtractionVersion: "test",
+			CreatedAt:         now.Add(-1 * time.Hour),
+			UpdatedAt:         now.Add(-1 * time.Hour),
+		},
+		{
+			MemoryID:          "mem_fts_3",
+			TenantID:          "t1",
+			SubjectID:         "u1",
+			Kind:              memory.KindFact,
+			Content:           "Liam visited Kyoto in autumn.",
+			SourceText:        "Liam visited Kyoto in autumn.",
+			SourceType:        "conversation",
+			DedupeKey:         memory.DedupeKey("t1", "u1", memory.KindFact, "Liam visited Kyoto in autumn."),
+			Status:            memory.StatusActive,
+			Confidence:        0.9,
+			ExtractionVersion: "test",
+			CreatedAt:         now,
+			UpdatedAt:         now,
+		},
+	}
+	for _, r := range recs {
+		if _, err := store.UpsertMemory(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// No single memory has all four tokens; disjunctive OR FTS must still match
+	// and rank the two-term match (maya + greyhound) above the one-term match (maya).
+	results, ranks, err := store.SearchMemoriesRanked(
+		ctx,
+		"t1",
+		"u1",
+		[]string{"%maya%", "%greyhound%", "%portland%", "%nonexistenttoken%"},
+		10,
+		false,
+	)
+	if err != nil {
+		t.Fatalf("SearchMemoriesRanked failed: %v", err)
+	}
+	if len(results) < 2 {
+		t.Fatalf("expected >=2 disjunctive FTS hits, got %d", len(results))
+	}
+	if results[0].MemoryID != "mem_fts_1" {
+		t.Fatalf("expected multi-term match mem_fts_1 first, got %s", results[0].MemoryID)
+	}
+	if len(ranks) == 0 || ranks["mem_fts_1"] <= ranks["mem_fts_2"] {
+		t.Fatalf("expected mem_fts_1 FTS rank > mem_fts_2, got ranks=%v", ranks)
+	}
+
+	// Substring pattern that FTS misses must fall back to ILIKE with nil ranks
+	// (never an empty non-nil map that would zero out bm25 downstream).
+	ilikeRecs, ilikeRanks, err := store.SearchMemoriesRanked(ctx, "t1", "u1", []string{"%reyhoun%"}, 10, false)
+	if err != nil {
+		t.Fatalf("ILIKE fallback failed: %v", err)
+	}
+	if len(ilikeRecs) != 1 || ilikeRecs[0].MemoryID != "mem_fts_1" {
+		t.Fatalf("expected ILIKE fallback to find mem_fts_1, got %+v", ilikeRecs)
+	}
+	if ilikeRanks != nil {
+		t.Fatalf("expected nil ranks on ILIKE fallback, got %v", ilikeRanks)
+	}
+
+	// Batched GetMemoriesByIDs fetches multiple rows in one round-trip.
+	batch, err := store.GetMemoriesByIDs(ctx, "t1", "u1", []string{"mem_fts_1", "mem_fts_3", "mem_missing"})
+	if err != nil {
+		t.Fatalf("GetMemoriesByIDs failed: %v", err)
+	}
+	if len(batch) != 2 || batch["mem_fts_1"].Content == "" || batch["mem_fts_3"].Content == "" {
+		t.Fatalf("unexpected batch result: %+v", batch)
+	}
+
+	// Verify migration v24 api_keys CRUD lifecycle on Postgres.
+	secret, prefix, hash, err := auth.GenerateKey()
+	if err != nil || secret == "" {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	if err := store.CreateAPIKey(ctx, auth.KeyRecord{
+		KeyID:     "key_pg_1",
+		TenantID:  "acme",
+		KeyHash:   hash,
+		KeyPrefix: prefix,
+		Label:     "pg-test",
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("CreateAPIKey: %v", err)
+	}
+	foundRec, ok, err := store.LookupAPIKeyByHash(ctx, hash)
+	if err != nil || !ok || foundRec.TenantID != "acme" || foundRec.RevokedAt != nil {
+		t.Fatalf("LookupAPIKeyByHash: ok=%v err=%v rec=%+v", ok, err, foundRec)
+	}
+	revoked, ok, err := store.RevokeAPIKey(ctx, "key_pg_1")
+	if err != nil || !ok || revoked.RevokedAt == nil {
+		t.Fatalf("RevokeAPIKey: ok=%v err=%v rec=%+v", ok, err, revoked)
 	}
 }

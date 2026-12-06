@@ -323,14 +323,17 @@ class BrainyBackend:
     ) -> tuple[list[dict], float]:
         tenant = self._tenant(user_id)
         started = time.perf_counter()
+        params = {
+            "tenant_id": tenant,
+            "subject_id": user_id,
+            "q": query,
+        }
+        if top_k and int(top_k) > 0:
+            params["limit"] = str(int(top_k))
         body = get_json(
             self.base_url,
             "/memories/search",
-            {
-                "tenant_id": tenant,
-                "subject_id": user_id,
-                "q": query,
-            },
+            params,
             timeout=timeout,
         )
         latency_ms = (time.perf_counter() - started) * 1000.0

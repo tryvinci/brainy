@@ -111,11 +111,21 @@ func (p *ProviderExtractor) Stats() ExtractorStats {
 func (p *ProviderExtractor) Extract(ctx context.Context, req IngestRequest) ([]ExtractedMemory, error) {
 	p.calls.Add(1)
 	req.Messages = EnrichImageText(ctx, req.Messages)
-	// Deterministic baseline always runs first (ENG-92).
-	baseline, err := p.fallback.Extract(ctx, req)
-	if err != nil {
-		p.failures.Add(1)
-		return nil, err
+	// Turn mode: the baseline is one verbatim episode per message. Facts come
+	// from the provider, so the sentence-split baseline would only add
+	// unattributed fragments that crowd top-k.
+	turnMode := p.cfg.Configured() && EpisodeMode(true) == EpisodeModeTurn && shouldRetainConversationEpisodes(req)
+	var baseline []ExtractedMemory
+	if turnMode {
+		baseline = TurnEpisodes(req, ingestSeqBase(req))
+	} else {
+		// Deterministic baseline always runs first (ENG-92).
+		var err error
+		baseline, err = p.fallback.Extract(ctx, req)
+		if err != nil {
+			p.failures.Add(1)
+			return nil, err
+		}
 	}
 	if !p.cfg.Configured() {
 		if p.cfg.Strict {
@@ -138,7 +148,47 @@ func (p *ProviderExtractor) Extract(ctx context.Context, req IngestRequest) ([]E
 		}
 		return nil, err
 	}
+	if turnMode {
+		// Episodes and facts are different tiers: never let a provider NONE or
+		// UPDATE suppress the verbatim turn, and never drop a turn because it
+		// opens with a pleasantry.
+		return append(dedupeExtracted(providerMemories), baseline...), nil
+	}
 	return filterAssistantRecallEpisodes(req, mergeProviderAndBaseline(baseline, providerMemories, WriteMutationModeOf(req))), nil
+}
+
+// ingestSeqBase reads the ordering key the ingest path stamped on the request.
+func ingestSeqBase(req IngestRequest) int64 {
+	if req.Metadata != nil {
+		switch v := req.Metadata["ingest_seq"].(type) {
+		case string:
+			if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n > 0 {
+				return n
+			}
+		case float64:
+			if v > 0 {
+				return int64(v)
+			}
+		}
+	}
+	return TurnSeqBase(time.Now().UTC())
+}
+
+func dedupeExtracted(items []ExtractedMemory) []ExtractedMemory {
+	out := make([]ExtractedMemory, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		key := NormalizeText(item.Content)
+		if key == "" {
+			continue
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, item)
+	}
+	return out
 }
 
 func (p *ProviderExtractor) extractProvider(ctx context.Context, req IngestRequest) ([]ExtractedMemory, error) {
@@ -416,6 +466,32 @@ func (s *flexString) UnmarshalJSON(b []byte) error {
 	var bo bool
 	if err := json.Unmarshal(b, &bo); err == nil {
 		*s = flexString(strconv.FormatBool(bo))
+		return nil
+	}
+	// Models sometimes return a list for a multi-valued fact ("visited":
+	// ["Italy","Turkey"]). Keep it as one comma-joined value instead of failing
+	// the whole extraction and losing every other memory in the turn.
+	var list []any
+	if err := json.Unmarshal(b, &list); err == nil {
+		parts := make([]string, 0, len(list))
+		for _, item := range list {
+			switch v := item.(type) {
+			case string:
+				if t := strings.TrimSpace(v); t != "" {
+					parts = append(parts, t)
+				}
+			case nil:
+			default:
+				parts = append(parts, fmt.Sprint(v))
+			}
+		}
+		*s = flexString(strings.Join(parts, ", "))
+		return nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(b, &obj); err == nil {
+		compact, _ := json.Marshal(obj)
+		*s = flexString(compact)
 		return nil
 	}
 	return fmt.Errorf("flexString: unsupported JSON %s", truncate(string(b), 40))

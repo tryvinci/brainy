@@ -24,6 +24,7 @@ type Config struct {
 	WorkerConcurrency     int
 	APIKeys               string
 	RequireAPIKey         bool
+	AdminAPIKey           string
 	// Provider extract (async worker). Empty BaseURL/Model => deterministic only.
 	ProviderBaseURL  string
 	ProviderAPIKey   string
@@ -37,6 +38,11 @@ type Config struct {
 	EmbeddingTimeout    time.Duration
 	EmbeddingDimensions int
 	EmbeddingStrict     bool
+	// Optional cross-encoder reranker (/rerank endpoint). Empty BaseURL => disabled.
+	RerankBaseURL string
+	RerankAPIKey  string
+	RerankModel   string
+	RerankTimeout time.Duration
 	// RequireANN fails boot when a hosted 768-d embedder is configured but
 	// pgvector / embedding_vec_768 is missing. Disable with BRAINY_REQUIRE_ANN=false.
 	RequireANN bool
@@ -69,9 +75,10 @@ func Load() Config {
 		HTTPIdleTimeout:       getenvDuration("BRAINY_HTTP_IDLE_TIMEOUT", 120*time.Second),
 		WorkerMode:            getenv("BRAINY_WORKER_MODE", "once"),
 		WorkerPollInterval:    getenvDuration("BRAINY_WORKER_POLL_INTERVAL", 2*time.Second),
-		WorkerConcurrency:     getenvInt("BRAINY_WORKER_CONCURRENCY", 1),
+		WorkerConcurrency:     getenvInt("BRAINY_WORKER_CONCURRENCY", 4),
 		APIKeys:               os.Getenv("BRAINY_API_KEYS"),
 		RequireAPIKey:         requireKey,
+		AdminAPIKey:           strings.TrimSpace(os.Getenv("BRAINY_ADMIN_API_KEY")),
 		ProviderBaseURL:       providerBase,
 		ProviderAPIKey:        providerKey,
 		ProviderModel:         getenv("BRAINY_PROVIDER_MODEL", os.Getenv("LLM_MODEL")),
@@ -83,6 +90,10 @@ func Load() Config {
 		EmbeddingTimeout:      getenvDuration("BRAINY_EMBEDDING_TIMEOUT", 30*time.Second),
 		EmbeddingDimensions:   getenvEmbeddingDimensions(),
 		EmbeddingStrict:       getenvBool("BRAINY_EMBEDDING_STRICT", false),
+		RerankBaseURL:         strings.TrimSpace(os.Getenv("BRAINY_RERANK_BASE_URL")),
+		RerankAPIKey:          strings.TrimSpace(getenv("BRAINY_RERANK_API_KEY", providerKey)),
+		RerankModel:           strings.TrimSpace(os.Getenv("BRAINY_RERANK_MODEL")),
+		RerankTimeout:         getenvDuration("BRAINY_RERANK_TIMEOUT", 15*time.Second),
 		EntityRanking:         entityRankingDefault(),
 		IDFRanking:            getenv("BRAINY_IDF_RANKING", "") == "true",
 	}

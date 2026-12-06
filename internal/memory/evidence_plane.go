@@ -43,6 +43,12 @@ type RankedSearcher interface {
 	SearchMemoriesRanked(ctx context.Context, tenantID, subjectID string, patterns []string, limit int, includeSuperseded bool) ([]MemoryRecord, map[string]float64, error)
 }
 
+// BatchMemoryGetter fetches a batch of memory records by ID in one query,
+// avoiding N+1 GetMemory loops on dense, entity-hub, and atom-scan admission.
+type BatchMemoryGetter interface {
+	GetMemoriesByIDs(ctx context.Context, tenantID, subjectID string, ids []string) (map[string]MemoryRecord, error)
+}
+
 func observedAtFromMetadata(meta map[string]any) *time.Time {
 	if meta == nil {
 		return nil
